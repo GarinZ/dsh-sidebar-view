@@ -523,6 +523,16 @@
   margin-top: var(--dsh-sidebar-row-gap, 2px);
 }
 
+/* A Workspace's Session rows and their overflow toggle, grouped so tree modes
+   can hang the whole block one indent step below the Workspace header. */
+.sessionBlock > * + * {
+  margin-top: var(--dsh-sidebar-row-gap, 2px);
+}
+
+.sessionBlock > .sessionOverflowButton {
+  margin-top: 0;
+}
+
 .searchStatus {
   padding: 10px 12px;
   font-size: 12px;
@@ -651,9 +661,6 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-.groupSection > .sessionOverflowButton {
-  margin-top: 0;
-}
 
 @media (hover: hover) {
   .sessionOverflowButton:hover {

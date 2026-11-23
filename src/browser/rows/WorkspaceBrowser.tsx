@@ -24,7 +24,7 @@ import { sessionColorHex, type TagDefinition } from '../appearance.ts'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
 import {
   AnimatedRows, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
-  IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular, IconEyeOffOutlineRegular,
+  IconBranchOutlineRegular, IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular, IconEyeOffOutlineRegular,
   IconEyeOutlineRegular, IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
   IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
   IconWorkspaceTreeOutlineRegular, Menu, Tooltip,
@@ -46,6 +46,7 @@ import {
   orderByRecency, owningGroupKey, owningParentFolder, pinCurrentBlank, reconcileManualOrder, sessionMemberIds,
   TIME_BUCKET_ORDER, UNGROUPED_KEY, UNTAGGED_TAG_KEY,
 } from '../tree.ts'
+import { useRepositoryView } from '../git.ts'
 import { ProjectRowItem, SearchResultItem, SessionNodeItem, TimeBucketRowItem } from './Rows.tsx'
 import { FLAT_SESSION_ORDER_KEY, TEXT_SCALE_CSS, type SessionGroupBy, type TextScale } from '../stores.ts'
 import { WorkspacePickFlow } from '../WorkspacePicker.tsx'
@@ -190,6 +191,7 @@ function ViewOptionsMenu({
         { type: 'label' as const, id: 'group-by', text: t('groupBy.label') },
         { id: 'workspace', label: t('groupBy.workspace'), icon: <IconFolderCloseRegular /> },
         { id: 'workspace-tree', label: t('groupBy.workspaceTree'), icon: <IconWorkspaceTreeOutlineRegular /> },
+        { id: 'repository', label: t('groupBy.repository'), icon: <IconBranchOutlineRegular /> },
         { id: 'flat', label: t('groupBy.flat'), icon: <IconFlatListOutlineRegular /> },
         { id: 'time', label: t('groupBy.time'), icon: <IconClockOutlineRegular /> },
         { id: 'tag', label: t('groupBy.tag'), icon: <AppearanceIcon spec={{ kind: 'icon', value: 'tag' }} size={16} /> },
@@ -206,7 +208,7 @@ function ViewOptionsMenu({
         { default: 'hide-archived', show: 'show-archived', only: 'only-archived' }[archivedFilter],
       ]}
       onSelect={(id) => {
-        if (id === 'workspace' || id === 'workspace-tree' || id === 'flat' || id === 'time' || id === 'tag') onGroupPick(id)
+        if (id === 'workspace' || id === 'workspace-tree' || id === 'repository' || id === 'flat' || id === 'time' || id === 'tag') onGroupPick(id)
         else if (id === 'manual' || id === 'updated') onOrderPick(id)
         else if (id === 'show-workspace-name') onShowWorkspaceNameToggle(!showWorkspaceName)
         else if (id === 'hide-archived') onArchivedFilterPick('default')
@@ -343,6 +345,10 @@ type SessionTreeProps = Pick<
   animationResetKey: string
   /** Nest Workspaces under their nearest registered ancestors. */
   nestWorkspaces: boolean
+  /** Git worktree nesting (worktree workspaceId -> owning checkout). Overrides path-prefix parents. */
+  gitParents?: ReadonlyMap<string, WorkspaceId> | undefined
+  /** Detected git shape per workspaceId, for the hover-card branch line. */
+  gitInfos?: ReadonlyMap<string, import('../git.ts').GitInfo> | undefined
   /** Status tab narrowing every group's rows. */
   statusFilter: SessionStatusFilter
   /** Explicit persisted group expansion, including descendants in tree mode. */
@@ -395,7 +401,7 @@ function SessionTree({
   onSessionRenameRequest,
   renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu,
   insertWorkspaceBefore,
-  nestWorkspaces, groupExpansion, setGroupExpanded, statusFilter,
+  nestWorkspaces, gitParents, gitInfos, groupExpansion, setGroupExpanded, statusFilter,
   setSessionOrder, home, t,
   revealSessionId, onSessionRevealed, shortcuts,
   workspaceIcons, tagsBySession,
@@ -428,13 +434,16 @@ function SessionTree({
   }, [current, currentGroup, setGroupExpanded, groupExpansion])
   const parents = useMemo(() => {
     if (!nestWorkspaces) return new Map<string, WorkspaceId | undefined>()
+    // Git nesting and path-prefix nesting are separate answers to "what is
+    // this Workspace part of"; the mode picks exactly one.
+    if (gitParents !== undefined) return new Map<string, WorkspaceId | undefined>(gitParents)
     const keysByPath = new Map(workspaces.map(workspace => [workspace.path, workspace.workspaceId]))
     const paths = [...keysByPath.keys()]
     return new Map<string, WorkspaceId | undefined>(workspaces.map((workspace) => {
       const path = owningParentFolder(workspace.path, paths)
       return [workspace.workspaceId, path === undefined ? undefined : keysByPath.get(path)]
     }))
-  }, [nestWorkspaces, workspaces])
+  }, [gitParents, nestWorkspaces, workspaces])
   const currentAncestors = useMemo(() => {
     const keys = new Set<string>()
     for (let key = currentGroup === undefined ? undefined : parents.get(currentGroup); key !== undefined; key = parents.get(key)) {
@@ -550,6 +559,10 @@ function SessionTree({
   const rowKeys: string[] = groups.length === 0 ? ['empty'] : []
   const renderGroup = (group: GroupNode, depth: number): ReactNode => {
     const workspaceId = group.workspaceId
+    const gitInfo = workspaceId === undefined ? undefined : gitInfos?.get(workspaceId)
+    const gitDetail = gitInfo?.kind === 'worktree'
+      ? `worktree · ${gitInfo.branch ?? 'detached'}`
+      : undefined
     const children = childrenByParent.get(group.key) ?? []
     const compatibleDrag = workspaceDrag !== null && parents.get(workspaceDrag.workspaceId) === parents.get(group.key)
     const watermark = sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE
@@ -637,6 +650,7 @@ function SessionTree({
           useWorkspaceAccess={useWorkspaceAccess}
           containsCurrentDescendant={currentAncestors.has(group.key)}
           appearanceIcon={group.workspaceId === undefined ? undefined : (workspaceIcons ?? NO_APPEARANCE)[group.workspaceId]}
+          detail={gitDetail}
           home={home}
           t={t}
           onToggle={() => {
@@ -654,6 +668,14 @@ function SessionTree({
             {childRows}
           </div>
         )}
+        {(sessions.length > 0 || collapsed.hiddenCount > 0) && (
+          <div
+            role="group"
+            className={css.sessionBlock}
+            style={nestWorkspaces
+              ? { '--dsh-workspace-indent': `${(depth + 1) * 12}px` } as CSSProperties
+              : undefined}
+          >
         {sessions.map((node) => {
         // Session drag never leaves its browser-local account, and pinned
         // rows reorder only within their leading pinned block.
@@ -729,6 +751,8 @@ function SessionTree({
               ? t('sessions.collapse')
               : t('sessions.expand', { n: visible.hiddenCount })}
           </button>
+        )}
+          </div>
         )}
       </div>
     )
@@ -1355,6 +1379,9 @@ export function WorkspaceBrowser({
   // flow reads): a composition without a picking affordance can add nothing.
   const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
   const groupBy = useStore(s => s.groupBy)
+  // Git worktrees are detected once per page for every registered Workspace;
+  // the mode just chooses whether their nesting map is rendered.
+  const repositoryView = useRepositoryView(workspaces)
   const orderBy = useStore(s => s.orderBy)
   // Persisted view blobs written before the archived filter existed rehydrate
   // without the field; they read as the default hide-archived view.
@@ -1951,7 +1978,9 @@ export function WorkspaceBrowser({
                   workspaceReady={workspaceReady}
                   workspaceIcons={workspaceIcons}
                   tagsBySession={tagsBySession}
-                  nestWorkspaces={groupBy === 'workspace-tree'}
+                  nestWorkspaces={groupBy === 'workspace-tree' || groupBy === 'repository'}
+                  gitParents={groupBy === 'repository' ? repositoryView.parents : undefined}
+                  gitInfos={groupBy === 'repository' ? repositoryView.infos : undefined}
                   animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}/${statusFilter}`}
                   statusFilter={statusFilter}
                   groupExpansion={groupExpansion}

@@ -175,16 +175,18 @@ function createdLabel(createdAt: number, t: RowTranslate): string {
 }
 
 /** Hover-card body: workspace title, display directory path, absolute creation time. */
-function WorkspaceHoverContent({ label, cwd, createdAt, t }: {
+function WorkspaceHoverContent({ label, cwd, createdAt, detail, t }: {
   label: string
   cwd: string | undefined
   createdAt: number
+  detail: string | undefined
   t: RowTranslate
 }) {
   return (
     <div className={css.hoverContent}>
       <div className={css.hoverTitle}>{label}</div>
       <div className={css.hoverPath}>{cwd}</div>
+      {detail !== undefined && <div className={css.hoverTime}>{detail}</div>}
       <div className={css.hoverTime}>{createdLabel(createdAt, t)}</div>
     </div>
   )
@@ -236,6 +238,8 @@ type ProjectRowItemProps = {
    * depends on the appearance store having an entry.
    */
   appearanceIcon?: string | undefined
+  /** Extra technical line in the hover card, e.g. a worktree's branch. */
+  detail?: string | undefined
   t: RowTranslate
 } & Pick<WorkspaceBrowserProps, 'useWorkspaceAccess' | 'renderFactorySlot' | 'useContextMenuTarget' | 'useContextMenu'>
 
@@ -287,7 +291,7 @@ function WorkspaceProjectRow({ workspaceId, ...props }: ProjectRowItemProps & { 
 
 function ProjectRow({
   group, containsCurrentDescendant = false, onToggle, drag: offeredDrag, home, newShortcut, t, actions,
-  appearanceIcon, renderFactorySlot, useContextMenuTarget, useContextMenu,
+  appearanceIcon, detail, renderFactorySlot, useContextMenuTarget, useContextMenu,
 }: Omit<ProjectRowItemProps, 'onCreate'> & { actions: ProjectRowActions }) {
   const { getTriggerProps } = useContextMenu()
   const drag = actions.reorder ? offeredDrag : undefined
@@ -365,6 +369,7 @@ function ProjectRow({
         label={row.label}
         cwd={row.cwd === undefined ? undefined : abbreviateHomePath(row.cwd, home)}
         createdAt={row.createdAt}
+        detail={detail}
         t={t}
       />}
       openDelayMs={800}

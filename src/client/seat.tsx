@@ -23,6 +23,7 @@ import {
 } from '../browser/appearance.ts'
 import { AppearanceIcon } from '../browser/appearance-icon.tsx'
 import { requestAppearance, type AppearanceAnchor } from '../browser/appearance-request.ts'
+import { configureGitReader, type GitFileReader } from '../browser/git.ts'
 import { WorkspaceBrowser } from '../browser/rows/WorkspaceBrowser.tsx'
 import { de, en, es, fr, ja, pt, ru, zh } from '../browser/locales.ts'
 import { isTextScale, type TextScale } from '../browser/stores.ts'
@@ -78,6 +79,8 @@ type AnyCtx = { get(name: string): unknown; effect(fn: () => Dispose, label: str
 
 type Plus = {
   timeMode: boolean
+  /** The sixth group-by lives here because the shipped store rejects unknown modes. */
+  worktreeMode: boolean
   statusFilter: string
   timeBucketExpansion: Record<string, boolean>
   textScale: TextScale
@@ -97,7 +100,7 @@ const MAX_APPEARANCE_ENTRIES = 400
 
 const PLUS_KEY = 'dsh.workspace.view.sidebar-view.v1'
 const PLUS_INIT: Plus = {
-  timeMode: false, statusFilter: 'all', timeBucketExpansion: {}, textScale: 'normal', showWorkspaceName: false,
+  timeMode: false, worktreeMode: false, statusFilter: 'all', timeBucketExpansion: {}, textScale: 'normal', showWorkspaceName: false,
   workspaceIcons: {}, tags: [], sessionTags: {}, tagExpansion: {},
 }
 
@@ -174,6 +177,7 @@ function readPlus(): Plus {
     const tagIds = new Set(tags.map(tag => tag.id))
     const plus: Plus = {
       timeMode: parsed.timeMode === true,
+      worktreeMode: parsed.worktreeMode === true,
       statusFilter: typeof parsed.statusFilter === 'string' ? parsed.statusFilter : 'all',
       timeBucketExpansion: typeof parsed.timeBucketExpansion === 'object' && parsed.timeBucketExpansion !== null
         ? parsed.timeBucketExpansion
@@ -214,7 +218,7 @@ function setPlus(patch: Partial<Plus>): void {
  * ------------------------------------------------------------------ */
 
 const PICKED = [
-  'groupBy.time', 'groupBy.tag',
+  'groupBy.time', 'groupBy.tag', 'groupBy.repository',
   'timeBucket.pinned', 'timeBucket.today', 'timeBucket.yesterday', 'timeBucket.week', 'timeBucket.earlier',
   'statusTabs.label', 'statusTab.all', 'statusTab.running', 'statusTab.pending', 'statusTab.unread',
   'textSize.label', 'textSize.small', 'textSize.normal', 'textSize.large', 'viewOptions.showWorkspaceName',
@@ -399,7 +403,7 @@ function Seat(props: AnyProps & { Shipped: React.ComponentType<AnyProps> }): Rea
   const plus = React.useSyncExternalStore(plusSubscribe, () => plusState)
   const snapshot = React.useMemo(() => ({
     ...shippedState,
-    groupBy: plus.timeMode ? 'time' : shippedState['groupBy'],
+    groupBy: plus.timeMode ? 'time' : plus.worktreeMode ? 'repository' : shippedState['groupBy'],
     statusFilter: plus.statusFilter,
     timeBucketExpansion: plus.timeBucketExpansion,
     textScale: plus.textScale,
@@ -419,10 +423,14 @@ function Seat(props: AnyProps & { Shipped: React.ComponentType<AnyProps> }): Rea
     ...shippedActions,
     setGroupBy: (mode: string): void => {
       if (mode === 'time') {
-        setPlus({ timeMode: true })
+        setPlus({ timeMode: true, worktreeMode: false })
         return
       }
-      if (plusState.timeMode) setPlus({ timeMode: false })
+      if (mode === 'repository') {
+        setPlus({ worktreeMode: true, timeMode: false })
+        return
+      }
+      if (plusState.timeMode || plusState.worktreeMode) setPlus({ timeMode: false, worktreeMode: false })
       shippedActions['setGroupBy']?.(mode as never)
     },
     setStatusFilter: (filter: string): void => setPlus({ statusFilter: filter }),
@@ -488,6 +496,21 @@ export function apply(ctx: AnyCtx): void {
     console.info('[dsh-sidebar-view] slots service unavailable; leaving the shipped sidebar in place')
     return
   }
+  // The worktree probe needs the Host file service. It is resolved lazily on
+  // every read so a late mount still works, and never joins `inject`: an older
+  // Host without this namespace must keep the whole plugin active.
+  const gitReader = (): GitFileReader | undefined => {
+    try {
+      const direct = ctx.get('remote.workspaceFiles') as GitFileReader | undefined
+      if (direct !== undefined) return direct
+      const remote = ctx.get('remote') as { workspaceFiles?: GitFileReader } | undefined
+      return remote?.workspaceFiles
+    } catch {
+      return undefined
+    }
+  }
+  configureGitReader(gitReader)
+  ctx.effect(() => () => configureGitReader(() => undefined), 'dsh-sidebar-view: release git reader')
   const seated = new Map<SlotEntry, unknown>()
   const locale = ctx.get('locale') as LocaleService | undefined
   const contextMenus = ctx.get('contextMenus') as ContextMenus | undefined

@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({id:"dsh-sidebar-view",factory:require=>{var module={exports:{}};var exports=module.exports;
-;try{console.info('[dsh-sidebar-view] build 2026-11-21T12:31:08.985Z')}catch(e){}
+;try{console.info('[dsh-sidebar-view] build 2026-11-23T03:38:09.358Z')}catch(e){}
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -631,8 +631,150 @@ function requestAppearance(next) {
   for (const fn of [...listeners]) fn();
 }
 
+// src/browser/git.ts
+var import_react = require("react");
+var readerSource = () => void 0;
+function configureGitReader(source) {
+  readerSource = source;
+}
+var cache = /* @__PURE__ */ new Map();
+var inflight = /* @__PURE__ */ new Map();
+var CACHE_LIMIT = 400;
+function cacheKey(workspace) {
+  return `${workspace.workspaceId}\0${workspace.path}`;
+}
+function normalizePath(path) {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+function joinPath(dir, name2) {
+  return dir.endsWith("/") || dir.endsWith("\\") ? dir + name2 : `${dir}/${name2}`;
+}
+function resolvePath(base, target) {
+  const raw = target.replace(/\\/g, "/");
+  if (raw.startsWith("/") || /^[A-Za-z]:\//.test(raw)) return normalizePath(raw);
+  const stack = normalizePath(base).split("/");
+  for (const part of raw.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") stack.pop();
+    else stack.push(part);
+  }
+  return stack.join("/");
+}
+function repoRootOf(gitDir) {
+  const match = /^(.*)\/\.git\/worktrees\/[^/]+$/.exec(normalizePath(gitDir));
+  return match?.[1];
+}
+async function readFirstLine(reader, sessionId, path) {
+  try {
+    const result = await reader.read(sessionId, path, { offset: 1, limit: 1 });
+    if (result.ok !== true) {
+      return { ok: false, code: result.error?.code, kind: result.error?.details?.kind };
+    }
+    const text = result.value?.text ?? "";
+    return { ok: true, text: text.split(/\r?\n/, 1)[0] ?? "" };
+  } catch {
+    return { ok: false };
+  }
+}
+async function readBranch(reader, sessionId, headPath) {
+  const head = await readFirstLine(reader, sessionId, headPath);
+  if (!head.ok || head.text === void 0) return void 0;
+  const match = /^ref:\s*refs\/heads\/(.+)$/.exec(head.text.trim());
+  return match?.[1];
+}
+async function detect(workspace) {
+  const reader = readerSource();
+  const sessionId = workspace.sessionIds[0];
+  if (reader === void 0 || sessionId === void 0) return { kind: "none" };
+  const dotGit = joinPath(workspace.path, ".git");
+  const head = await readFirstLine(reader, sessionId, dotGit);
+  if (head.ok) {
+    const match = /^gitdir:\s*(.+)$/.exec(head.text?.trim() ?? "");
+    if (match?.[1] === void 0) return { kind: "none" };
+    const gitDir = resolvePath(workspace.path, match[1].trim());
+    const repoPath = repoRootOf(gitDir);
+    if (repoPath === void 0) return { kind: "none" };
+    return {
+      kind: "worktree",
+      repoPath,
+      branch: await readBranch(reader, sessionId, joinPath(gitDir, "HEAD"))
+    };
+  }
+  if (head.code === "workspace-file/not-regular-file" && head.kind === "directory") {
+    return {
+      kind: "repository",
+      repoPath: normalizePath(workspace.path),
+      branch: await readBranch(reader, sessionId, joinPath(workspace.path, ".git/HEAD"))
+    };
+  }
+  return { kind: "none" };
+}
+async function probe(workspace) {
+  const key = cacheKey(workspace);
+  const known = cache.get(key);
+  if (known !== void 0) return known;
+  const flying = inflight.get(key);
+  if (flying !== void 0) return flying;
+  const run = detect(workspace).then((info) => {
+    if (cache.size >= CACHE_LIMIT) cache.clear();
+    cache.set(key, info);
+    return info;
+  }).finally(() => {
+    inflight.delete(key);
+  });
+  inflight.set(key, run);
+  return run;
+}
+function computeParents(workspaces, infos) {
+  const byPath = /* @__PURE__ */ new Map();
+  for (const workspace of workspaces) {
+    byPath.set(normalizePath(workspace.path), workspace.workspaceId);
+  }
+  const parents = /* @__PURE__ */ new Map();
+  for (const workspace of workspaces) {
+    const info = infos.get(workspace.workspaceId);
+    if (info?.kind !== "worktree") continue;
+    const parent = byPath.get(normalizePath(info.repoPath));
+    if (parent === void 0 || parent === workspace.workspaceId) continue;
+    parents.set(workspace.workspaceId, parent);
+  }
+  return parents;
+}
+function useRepositoryView(workspaces) {
+  const [revision, setRevision] = (0, import_react.useState)(0);
+  const [waited, setWaited] = (0, import_react.useState)(0);
+  (0, import_react.useEffect)(() => {
+    if (readerSource() !== void 0 || waited >= 2) return;
+    const timer = setTimeout(() => setWaited((value) => value + 1), waited === 0 ? 1200 : 3e3);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [waited]);
+  (0, import_react.useEffect)(() => {
+    let live = true;
+    const pending = workspaces.filter((workspace) => workspace.sessionIds.length > 0 && !cache.has(cacheKey(workspace)) && !inflight.has(cacheKey(workspace)));
+    if (readerSource() === void 0 || pending.length === 0) return;
+    void Promise.all(pending.map(probe)).then(() => {
+      if (live) setRevision((value) => value + 1);
+    });
+    return () => {
+      live = false;
+    };
+  }, [workspaces, waited]);
+  const infos = (0, import_react.useMemo)(() => {
+    const detected = /* @__PURE__ */ new Map();
+    for (const workspace of workspaces) {
+      const info = cache.get(cacheKey(workspace));
+      if (info !== void 0) detected.set(workspace.workspaceId, info);
+    }
+    return detected;
+  }, [workspaces, revision]);
+  const parents = (0, import_react.useMemo)(() => computeParents(workspaces, infos), [workspaces, infos]);
+  return { parents, infos };
+}
+
 // src/browser/rows/WorkspaceBrowser.tsx
-var import_react4 = require("react");
+var import_react5 = require("react");
 
 // ../sidebar-view/node_modules/clsx/dist/clsx.mjs
 function r(e) {
@@ -1116,7 +1258,7 @@ function SessionTagPicker({ request, close, t, tags, sessionTags, onAssignTag, o
 }
 
 // src/browser/rows/WorkspaceDialogs.tsx
-var import_react = require("react");
+var import_react2 = require("react");
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
 
 // src/browser/rows/WorkspaceBrowser.module.css
@@ -1155,6 +1297,8 @@ var WorkspaceBrowser_default = {
   flatList: "WorkspaceBrowser_flatList",
   searchTree: "WorkspaceBrowser_searchTree",
   groupSection: "WorkspaceBrowser_groupSection",
+  sessionBlock: "WorkspaceBrowser_sessionBlock",
+  sessionOverflowButton: "WorkspaceBrowser_sessionOverflowButton",
   searchStatus: "WorkspaceBrowser_searchStatus",
   skeletonRow: "WorkspaceBrowser_skeletonRow",
   skeletonDot: "WorkspaceBrowser_skeletonDot",
@@ -1166,7 +1310,6 @@ var WorkspaceBrowser_default = {
   workspaceDropBefore: "WorkspaceBrowser_workspaceDropBefore",
   workspaceDropAfter: "WorkspaceBrowser_workspaceDropAfter",
   listTopDropActive: "WorkspaceBrowser_listTopDropActive",
-  sessionOverflowButton: "WorkspaceBrowser_sessionOverflowButton",
   empty: "WorkspaceBrowser_empty",
   emptyState: "WorkspaceBrowser_emptyState",
   emptyAction: "WorkspaceBrowser_emptyAction",
@@ -1180,11 +1323,11 @@ var WorkspaceBrowser_default = {
 // src/browser/rows/WorkspaceDialogs.tsx
 var import_jsx_runtime3 = require("react/jsx-runtime");
 function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteWorkspace, settleWorkspaceAction, t }) {
-  const composingRef = (0, import_react.useRef)(false);
+  const composingRef = (0, import_react2.useRef)(false);
   const renameTarget = request.action === "rename" ? request : null;
-  const [renameDraft, setRenameDraft] = (0, import_react.useState)(request.displayTitle);
-  const [renaming, setRenaming] = (0, import_react.useState)(false);
-  const [renameError, setRenameError] = (0, import_react.useState)(null);
+  const [renameDraft, setRenameDraft] = (0, import_react2.useState)(request.displayTitle);
+  const [renaming, setRenaming] = (0, import_react2.useState)(false);
+  const [renameError, setRenameError] = (0, import_react2.useState)(null);
   const renameTrimmed = renameDraft.trim();
   const renameDuplicate = renameTarget !== null && renameTrimmed !== "" && workspaces.some((w) => w.workspaceId !== renameTarget.workspaceId && w.title === renameTrimmed);
   const renameBlocked = renaming || renameTrimmed === "" || renameTarget === null || renameTrimmed === renameTarget.storedTitle || renameDuplicate;
@@ -1206,10 +1349,10 @@ function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteWorkspac
     });
   };
   const deleteTarget = request.action === "delete" ? request : null;
-  const [deleting, setDeleting] = (0, import_react.useState)(false);
-  const [deleteCommittedId, setDeleteCommittedId] = (0, import_react.useState)(null);
-  const [deleteError, setDeleteError] = (0, import_react.useState)(null);
-  (0, import_react.useEffect)(() => {
+  const [deleting, setDeleting] = (0, import_react2.useState)(false);
+  const [deleteCommittedId, setDeleteCommittedId] = (0, import_react2.useState)(null);
+  const [deleteError, setDeleteError] = (0, import_react2.useState)(null);
+  (0, import_react2.useEffect)(() => {
     if (deleteCommittedId === null || workspaces.some((workspace) => workspace.workspaceId === deleteCommittedId)) return;
     setDeleting(false);
     setDeleteCommittedId(null);
@@ -2349,7 +2492,7 @@ function owningParentFolder(path, parents) {
 }
 
 // src/browser/rows/Rows.tsx
-var import_react2 = require("react");
+var import_react3 = require("react");
 var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
 
 // src/browser/rows/Rows.module.css
@@ -2431,12 +2574,12 @@ function restTitle(title) {
   delete title.dataset.clipped;
 }
 function useTitleMarquee(title) {
-  const frame = (0, import_react2.useRef)(0);
-  const revealing = (0, import_react2.useRef)(false);
-  (0, import_react2.useEffect)(() => () => {
+  const frame = (0, import_react3.useRef)(0);
+  const revealing = (0, import_react3.useRef)(false);
+  (0, import_react3.useEffect)(() => () => {
     cancelAnimationFrame(frame.current);
   }, []);
-  return (0, import_react2.useMemo)(() => ({
+  return (0, import_react3.useMemo)(() => ({
     enter: (event) => {
       if (event?.pointerType === "touch") return;
       if (title.current === null) return;
@@ -2482,10 +2625,11 @@ function createdLabel(createdAt, t) {
   const date = t("date.ymd", { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() });
   return t("hover.created", { time: `${date} ${pad2(d.getHours())}:${pad2(d.getMinutes())}` });
 }
-function WorkspaceHoverContent({ label, cwd, createdAt, t }) {
+function WorkspaceHoverContent({ label, cwd, createdAt, detail, t }) {
   return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("div", { className: Rows_default.hoverContent, children: [
     /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: Rows_default.hoverTitle, children: label }),
     /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: Rows_default.hoverPath, children: cwd }),
+    detail !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: Rows_default.hoverTime, children: detail }),
     /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: Rows_default.hoverTime, children: createdLabel(createdAt, t) })
   ] });
 }
@@ -2521,6 +2665,7 @@ function ProjectRow({
   t,
   actions,
   appearanceIcon,
+  detail,
   renderFactorySlot,
   useContextMenuTarget,
   useContextMenu
@@ -2593,6 +2738,7 @@ function ProjectRow({
           label: row.label,
           cwd: row.cwd === void 0 ? void 0 : abbreviateHomePath(row.cwd, home),
           createdAt: row.createdAt,
+          detail,
           t
         }
       ),
@@ -2798,18 +2944,18 @@ function SessionNodeItem({
   const menuOpen = useContextMenuTarget((target) => target?.kind === "session" && target.value.sessionId === node.id);
   const dragPreview = (0, import_dsh_client_ui_primitives3.useRowDragPreview)(Rows_default.dragPreview, DRAG_PREVIEW_PROPERTIES);
   const tagAccent = tag === void 0 ? void 0 : sessionColorHex(tag.color);
-  const rowRef = (0, import_react2.useRef)(null);
-  const titleRef = (0, import_react2.useRef)(null);
-  const renameArmed = (0, import_react2.useRef)(false);
-  const disarmRename = (0, import_react2.useRef)(() => {
+  const rowRef = (0, import_react3.useRef)(null);
+  const titleRef = (0, import_react3.useRef)(null);
+  const renameArmed = (0, import_react3.useRef)(false);
+  const disarmRename = (0, import_react3.useRef)(() => {
     renameArmed.current = false;
   }).current;
   const marquee = useTitleMarquee(titleRef);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     if (menuOpen || rowRef.current?.matches(":hover")) marquee.enter();
     else marquee.leave();
   }, [menuOpen, marquee]);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     if (onReveal === void 0) return;
     rowRef.current?.scrollIntoView({ block: "nearest" });
     onReveal();
@@ -2952,7 +3098,7 @@ function isTextScale(value) {
 }
 
 // src/browser/WorkspacePicker.tsx
-var import_react3 = require("react");
+var import_react4 = require("react");
 var import_dsh_client_ui_primitives4 = require("@deepseek-ai/dsh-client-ui-primitives");
 
 // src/browser/path-suffix.ts
@@ -2998,25 +3144,25 @@ function WorkspacePickFlow({
   side = "bottom",
   selectedId
 }) {
-  const absentAnchor = (0, import_react3.useRef)(null);
+  const absentAnchor = (0, import_react4.useRef)(null);
   const workspaceSnapshot = useWorkspaces((state) => state);
   const workspaces = workspaceSnapshot.items;
-  const [errorOpen, setErrorOpen] = (0, import_react3.useState)(false);
-  const [modalError, setModalError] = (0, import_react3.useState)(null);
-  const [flowOpen, setFlowOpen] = (0, import_react3.useState)(false);
-  const [pickingFolder, setPickingFolder] = (0, import_react3.useState)(false);
+  const [errorOpen, setErrorOpen] = (0, import_react4.useState)(false);
+  const [modalError, setModalError] = (0, import_react4.useState)(null);
+  const [flowOpen, setFlowOpen] = (0, import_react4.useState)(false);
+  const [pickingFolder, setPickingFolder] = (0, import_react4.useState)(false);
   const flowBusy = flowOpen || pickingFolder;
-  (0, import_react3.useEffect)(() => {
+  (0, import_react4.useEffect)(() => {
     onBusyChange?.(flowBusy);
   }, [flowBusy, onBusyChange]);
   const flowAvailable = useDirectoryFlow((occupied) => occupied);
-  (0, import_react3.useEffect)(() => {
+  (0, import_react4.useEffect)(() => {
     if (flowOpen && !flowAvailable) setFlowOpen(false);
   }, [flowOpen, flowAvailable]);
   const addEntries = flowAvailable ? [{ id: ADD_WORKSPACE, label: t("menu.addWorkspace"), icon: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(import_dsh_client_ui_primitives4.IconPlusOutlineRegular, { size: 16 }), disabled: flowBusy }] : [];
   const pinAdd = !addOnly && workspaces.length > 0;
   const defaultWorkspaceName = t("workspace.defaultName");
-  const listed = (0, import_react3.useMemo)(() => {
+  const listed = (0, import_react4.useMemo)(() => {
     if (!pinAdd) return [];
     const rows = workspaces.map((workspace) => ({
       id: workspace.workspaceId,
@@ -3051,7 +3197,7 @@ function WorkspacePickFlow({
     setFlowOpen(false);
     setErrorOpen(true);
   });
-  const openDirectoryFlow = (0, import_react3.useCallback)(() => {
+  const openDirectoryFlow = (0, import_react4.useCallback)(() => {
     onClose();
     setErrorOpen(false);
     setModalError(null);
@@ -3059,7 +3205,7 @@ function WorkspacePickFlow({
   }, [onClose]);
   const listSettled = addOnly || workspaceSnapshot.phase === "ready";
   const addIsTheOnlyEntry = !pinAdd && listSettled && addEntries.length === 1;
-  (0, import_react3.useEffect)(() => {
+  (0, import_react4.useEffect)(() => {
     if (open && addIsTheOnlyEntry && !flowBusy) openDirectoryFlow();
   }, [open, addIsTheOnlyEntry, flowBusy, openDirectoryFlow]);
   const flowOwner = {
@@ -3170,7 +3316,7 @@ function sanitizeSearchQuery(value) {
   return withoutNul.slice(0, end);
 }
 function useNativeDragAcceptance(active) {
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (!active) return;
     const acceptDrag = (event) => {
       event.preventDefault();
@@ -3205,7 +3351,7 @@ function ViewOptionsMenu({
   onShowWorkspaceNameToggle,
   t
 }) {
-  const [open, setOpen] = (0, import_react4.useState)(false);
+  const [open, setOpen] = (0, import_react5.useState)(false);
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
     import_dsh_client_ui_primitives5.Menu,
     {
@@ -3217,6 +3363,7 @@ function ViewOptionsMenu({
         { type: "label", id: "group-by", text: t("groupBy.label") },
         { id: "workspace", label: t("groupBy.workspace"), icon: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_dsh_client_ui_primitives5.IconFolderCloseRegular, {}) },
         { id: "workspace-tree", label: t("groupBy.workspaceTree"), icon: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_dsh_client_ui_primitives5.IconWorkspaceTreeOutlineRegular, {}) },
+        { id: "repository", label: t("groupBy.repository"), icon: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_dsh_client_ui_primitives5.IconBranchOutlineRegular, {}) },
         { id: "flat", label: t("groupBy.flat"), icon: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_dsh_client_ui_primitives5.IconFlatListOutlineRegular, {}) },
         { id: "time", label: t("groupBy.time"), icon: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(import_dsh_client_ui_primitives5.IconClockOutlineRegular, {}) },
         { id: "tag", label: t("groupBy.tag"), icon: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(AppearanceIcon, { spec: { kind: "icon", value: "tag" }, size: 16 }) },
@@ -3233,7 +3380,7 @@ function ViewOptionsMenu({
         { default: "hide-archived", show: "show-archived", only: "only-archived" }[archivedFilter]
       ],
       onSelect: (id) => {
-        if (id === "workspace" || id === "workspace-tree" || id === "flat" || id === "time" || id === "tag") onGroupPick(id);
+        if (id === "workspace" || id === "workspace-tree" || id === "repository" || id === "flat" || id === "time" || id === "tag") onGroupPick(id);
         else if (id === "manual" || id === "updated") onOrderPick(id);
         else if (id === "show-workspace-name") onShowWorkspaceNameToggle(!showWorkspaceName);
         else if (id === "hide-archived") onArchivedFilterPick("default");
@@ -3337,6 +3484,8 @@ function SessionTree({
   useContextMenu,
   insertWorkspaceBefore,
   nestWorkspaces,
+  gitParents,
+  gitInfos,
   groupExpansion,
   setGroupExpanded,
   statusFilter,
@@ -3353,40 +3502,41 @@ function SessionTree({
   const statuses = useSessionStatus((s) => s);
   const current2 = panelActive ? void 0 : Object.values(list.byId).find((session) => (session.retainedBy.mainView ?? 0) > 0)?.id;
   const revealGroup = revealSessionId === void 0 || !workspaceReady ? void 0 : owningGroupKey(workspaces, revealSessionId);
-  const [storedWatermarks, setStoredWatermarks] = (0, import_react4.useState)({});
-  const [watermarkMotionKey, setWatermarkMotionKey] = (0, import_react4.useState)(0);
-  const [drag, setDrag] = (0, import_react4.useState)(null);
-  const sessionDropCommitted = (0, import_react4.useRef)(false);
-  const [workspaceDrag, setWorkspaceDrag] = (0, import_react4.useState)(null);
-  const workspaceDropCommitted = (0, import_react4.useRef)(false);
+  const [storedWatermarks, setStoredWatermarks] = (0, import_react5.useState)({});
+  const [watermarkMotionKey, setWatermarkMotionKey] = (0, import_react5.useState)(0);
+  const [drag, setDrag] = (0, import_react5.useState)(null);
+  const sessionDropCommitted = (0, import_react5.useRef)(false);
+  const [workspaceDrag, setWorkspaceDrag] = (0, import_react5.useState)(null);
+  const workspaceDropCommitted = (0, import_react5.useRef)(false);
   const nativeDragActive = drag !== null || workspaceDrag !== null;
   useNativeDragAcceptance(nativeDragActive);
   const currentGroup = current2 === void 0 || !workspaceReady ? void 0 : owningGroupKey(workspaces, current2);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (current2 === void 0 || currentGroup === void 0 || Object.hasOwn(groupExpansion, currentGroup)) return;
     setGroupExpanded(currentGroup, true);
   }, [current2, currentGroup, setGroupExpanded, groupExpansion]);
-  const parents = (0, import_react4.useMemo)(() => {
+  const parents = (0, import_react5.useMemo)(() => {
     if (!nestWorkspaces) return /* @__PURE__ */ new Map();
+    if (gitParents !== void 0) return new Map(gitParents);
     const keysByPath = new Map(workspaces.map((workspace) => [workspace.path, workspace.workspaceId]));
     const paths = [...keysByPath.keys()];
     return new Map(workspaces.map((workspace) => {
       const path = owningParentFolder(workspace.path, paths);
       return [workspace.workspaceId, path === void 0 ? void 0 : keysByPath.get(path)];
     }));
-  }, [nestWorkspaces, workspaces]);
-  const currentAncestors = (0, import_react4.useMemo)(() => {
+  }, [gitParents, nestWorkspaces, workspaces]);
+  const currentAncestors = (0, import_react5.useMemo)(() => {
     const keys = /* @__PURE__ */ new Set();
     for (let key = currentGroup === void 0 ? void 0 : parents.get(currentGroup); key !== void 0; key = parents.get(key)) {
       keys.add(key);
     }
     return keys;
   }, [currentGroup, parents]);
-  const expandedGroups = (0, import_react4.useMemo)(() => {
+  const expandedGroups = (0, import_react5.useMemo)(() => {
     const ancestorKeys = new Set(parents.values());
     return [...workspaces.map((workspace) => workspace.workspaceId), UNGROUPED_KEY].filter((key) => groupExpansion[key] ?? ancestorKeys.has(key));
   }, [groupExpansion, parents, workspaces]);
-  const groups = (0, import_react4.useMemo)(
+  const groups = (0, import_react5.useMemo)(
     () => deriveGroups(list, workspaces, rowState, statuses, {
       expandedGroups,
       ungroupedOrder: ungroupedSessionIds,
@@ -3394,7 +3544,7 @@ function SessionTree({
     }),
     [list, workspaces, rowState, statuses, expandedGroups, statusFilter, ungroupedSessionIds]
   );
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     for (let key = revealGroup; key !== void 0; key = parents.get(key)) {
       if (groupExpansion[key] === false || key === revealGroup && groupExpansion[key] !== true) {
         setGroupExpanded(key, true);
@@ -3458,7 +3608,7 @@ function SessionTree({
       console.warn("workspace reorder rejected:", reason);
     });
   };
-  const childrenByParent = (0, import_react4.useMemo)(() => {
+  const childrenByParent = (0, import_react5.useMemo)(() => {
     const rendered = new Set(groups.map((group) => group.key));
     const children = /* @__PURE__ */ new Map();
     for (const group of groups) {
@@ -3475,6 +3625,8 @@ function SessionTree({
   const rowKeys = groups.length === 0 ? ["empty"] : [];
   const renderGroup = (group, depth) => {
     const workspaceId = group.workspaceId;
+    const gitInfo = workspaceId === void 0 ? void 0 : gitInfos?.get(workspaceId);
+    const gitDetail = gitInfo?.kind === "worktree" ? `worktree · ${gitInfo.branch ?? "detached"}` : void 0;
     const children = childrenByParent.get(group.key) ?? [];
     const compatibleDrag = workspaceDrag !== null && parents.get(workspaceDrag.workspaceId) === parents.get(group.key);
     const watermark = sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE;
@@ -3555,6 +3707,7 @@ function SessionTree({
                 useWorkspaceAccess,
                 containsCurrentDescendant: currentAncestors.has(group.key),
                 appearanceIcon: group.workspaceId === void 0 ? void 0 : (workspaceIcons ?? NO_APPEARANCE)[group.workspaceId],
+                detail: gitDetail,
                 home,
                 t,
                 onToggle: () => {
@@ -3569,76 +3722,86 @@ function SessionTree({
               }
             ),
             childRows.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { role: "group", children: childRows }),
-            sessions.map((node) => {
-              const sameGroupDrag = drag !== null && drag.accountKey === group.key;
-              const compatibleTarget = sameGroupDrag && drag.pinned === node.pinned;
-              const normalizeHalf = (half) => node.blank ? "after" : half;
-              const dragProps = {
-                start: () => {
-                  sessionDropCommitted.current = false;
-                  setDrag({ accountKey: group.key, sessionId: node.id, pinned: node.pinned, over: null });
-                },
-                active: compatibleTarget,
-                marker: sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null,
-                hover: (half) => {
-                  setDrag((d) => d === null ? d : {
-                    ...d,
-                    over: { id: node.id, half: normalizeHalf(half) }
-                  });
-                },
-                drop: (half) => {
-                  if (drag === null) return;
-                  commitSessionDrag(drag, { id: node.id, half: normalizeHalf(half) });
-                },
-                end: () => {
-                  if (drag?.over !== null && drag?.over !== void 0) commitSessionDrag(drag, drag.over);
-                  else setDrag(null);
-                  sessionDropCommitted.current = false;
-                }
-              };
-              return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-                SessionNodeItem,
-                {
-                  node,
-                  currentId: current2,
-                  now,
-                  onOpen: open,
-                  onRenameRequest: onSessionRenameRequest,
-                  renderSlot,
-                  renderFactorySlot,
-                  useContextMenu,
-                  useContextMenuTarget,
-                  onReveal: node.id === revealSessionId && group.key === revealGroup ? () => {
-                    onSessionRevealed(node.id);
-                  } : void 0,
-                  drag: dragProps,
-                  home,
-                  useSessionAccess,
-                  t,
-                  tag: (tagsBySession ?? NO_TAGS_BY_SESSION)[node.id]
-                },
-                node.id
-              );
-            }),
-            collapsed.hiddenCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
-              "button",
+            (sessions.length > 0 || collapsed.hiddenCount > 0) && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+              "div",
               {
-                type: "button",
-                className: WorkspaceBrowser_default.sessionOverflowButton,
-                "data-row-key": `overflow:${group.key}`,
-                "aria-expanded": sessionsExpanded,
-                onClick: () => {
-                  if (sessionsExpanded) {
-                    dropWatermarks((key) => key === group.key);
-                    return;
-                  }
-                  setStoredWatermarks((marks) => ({
-                    ...marks,
-                    [group.key]: visible.hiddenCount <= SESSION_WATERMARK_BASE ? Infinity : watermark + SESSION_WATERMARK_BASE
-                  }));
-                  setWatermarkMotionKey((key) => key + 1);
-                },
-                children: sessionsExpanded ? t("sessions.collapse") : t("sessions.expand", { n: visible.hiddenCount })
+                role: "group",
+                className: WorkspaceBrowser_default.sessionBlock,
+                style: nestWorkspaces ? { "--dsh-workspace-indent": `${(depth + 1) * 12}px` } : void 0,
+                children: [
+                  sessions.map((node) => {
+                    const sameGroupDrag = drag !== null && drag.accountKey === group.key;
+                    const compatibleTarget = sameGroupDrag && drag.pinned === node.pinned;
+                    const normalizeHalf = (half) => node.blank ? "after" : half;
+                    const dragProps = {
+                      start: () => {
+                        sessionDropCommitted.current = false;
+                        setDrag({ accountKey: group.key, sessionId: node.id, pinned: node.pinned, over: null });
+                      },
+                      active: compatibleTarget,
+                      marker: sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null,
+                      hover: (half) => {
+                        setDrag((d) => d === null ? d : {
+                          ...d,
+                          over: { id: node.id, half: normalizeHalf(half) }
+                        });
+                      },
+                      drop: (half) => {
+                        if (drag === null) return;
+                        commitSessionDrag(drag, { id: node.id, half: normalizeHalf(half) });
+                      },
+                      end: () => {
+                        if (drag?.over !== null && drag?.over !== void 0) commitSessionDrag(drag, drag.over);
+                        else setDrag(null);
+                        sessionDropCommitted.current = false;
+                      }
+                    };
+                    return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                      SessionNodeItem,
+                      {
+                        node,
+                        currentId: current2,
+                        now,
+                        onOpen: open,
+                        onRenameRequest: onSessionRenameRequest,
+                        renderSlot,
+                        renderFactorySlot,
+                        useContextMenu,
+                        useContextMenuTarget,
+                        onReveal: node.id === revealSessionId && group.key === revealGroup ? () => {
+                          onSessionRevealed(node.id);
+                        } : void 0,
+                        drag: dragProps,
+                        home,
+                        useSessionAccess,
+                        t,
+                        tag: (tagsBySession ?? NO_TAGS_BY_SESSION)[node.id]
+                      },
+                      node.id
+                    );
+                  }),
+                  collapsed.hiddenCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                    "button",
+                    {
+                      type: "button",
+                      className: WorkspaceBrowser_default.sessionOverflowButton,
+                      "data-row-key": `overflow:${group.key}`,
+                      "aria-expanded": sessionsExpanded,
+                      onClick: () => {
+                        if (sessionsExpanded) {
+                          dropWatermarks((key) => key === group.key);
+                          return;
+                        }
+                        setStoredWatermarks((marks) => ({
+                          ...marks,
+                          [group.key]: visible.hiddenCount <= SESSION_WATERMARK_BASE ? Infinity : watermark + SESSION_WATERMARK_BASE
+                        }));
+                        setWatermarkMotionKey((key) => key + 1);
+                      },
+                      children: sessionsExpanded ? t("sessions.collapse") : t("sessions.expand", { n: visible.hiddenCount })
+                    }
+                  )
+                ]
               }
             )
           ]
@@ -3694,12 +3857,12 @@ function FlatList({
 }) {
   const panelActive = usePanelInfo((info) => info.activePanelId !== null);
   const statuses = useSessionStatus((s) => s);
-  const rows = (0, import_react4.useMemo)(
+  const rows = (0, import_react5.useMemo)(
     () => deriveFlat(list, sessionIds, rowState, statuses, statusFilter),
     [list, sessionIds, rowState, statuses, statusFilter]
   );
-  const [drag, setDrag] = (0, import_react4.useState)(null);
-  const dropCommitted = (0, import_react4.useRef)(false);
+  const [drag, setDrag] = (0, import_react5.useState)(null);
+  const dropCommitted = (0, import_react5.useRef)(false);
   useNativeDragAcceptance(drag !== null);
   const currentId = panelActive ? void 0 : Object.values(list.byId).find((session) => (session.retainedBy.mainView ?? 0) > 0)?.id;
   const commitDrag = (activeDrag, over) => {
@@ -3804,23 +3967,23 @@ function TimeGroups({
   const panelActive = usePanelInfo((info) => info.activePanelId !== null);
   const statuses = useSessionStatus((s) => s);
   const now = Date.now();
-  const expandedBuckets = (0, import_react4.useMemo)(
+  const expandedBuckets = (0, import_react5.useMemo)(
     () => TIME_BUCKET_ORDER.filter((key) => bucketExpansion[key] !== false),
     [bucketExpansion]
   );
-  const groups = (0, import_react4.useMemo)(
+  const groups = (0, import_react5.useMemo)(
     () => deriveTimeGroups(list, sessionIds, rowState, statuses, { expandedBuckets, now, statusFilter }),
     [expandedBuckets, list, now, rowState, sessionIds, statusFilter, statuses]
   );
   const currentId = panelActive ? void 0 : Object.values(list.byId).find((session) => (session.retainedBy.mainView ?? 0) > 0)?.id;
-  const bucketOf = (0, import_react4.useMemo)(() => {
+  const bucketOf = (0, import_react5.useMemo)(() => {
     const keys = /* @__PURE__ */ new Map();
     for (const group of groups) for (const session of group.sessions) keys.set(session.id, group.key);
     return keys;
   }, [groups]);
-  const rows = (0, import_react4.useMemo)(() => groups.flatMap((group) => group.sessions), [groups]);
-  const [drag, setDrag] = (0, import_react4.useState)(null);
-  const dropCommitted = (0, import_react4.useRef)(false);
+  const rows = (0, import_react5.useMemo)(() => groups.flatMap((group) => group.sessions), [groups]);
+  const [drag, setDrag] = (0, import_react5.useState)(null);
+  const dropCommitted = (0, import_react5.useRef)(false);
   useNativeDragAcceptance(drag !== null);
   const dragBucket = drag === null ? void 0 : bucketOf.get(drag.sessionId);
   const commitDrag = (activeDrag, over) => {
@@ -3847,7 +4010,7 @@ function TimeGroups({
       resetKey: animationResetKey,
       children: [
         groups.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(EmptySessions, { rowState, statusFilter, onLeaveArchivedOnly, t }),
-        groups.map((group) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_react4.Fragment, { children: [
+        groups.map((group) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_react5.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
             TimeBucketRowItem,
             {
@@ -3951,13 +4114,13 @@ function TagGroups({
   const panelActive = usePanelInfo((info) => info.activePanelId !== null);
   const statuses = useSessionStatus((s) => s);
   const now = Date.now();
-  const expandedTags = (0, import_react4.useMemo)(
+  const expandedTags = (0, import_react5.useMemo)(
     () => [...tags.map((tag) => tag.id), UNTAGGED_TAG_KEY].filter((key) => tagExpansion[key] !== false),
     [tagExpansion, tags]
   );
   const untaggedLabel = t("appearance.tag.untagged");
-  const colorLabel = (0, import_react4.useCallback)((color) => t("appearance.color." + color), [t]);
-  const groups = (0, import_react4.useMemo)(
+  const colorLabel = (0, import_react5.useCallback)((color) => t("appearance.color." + color), [t]);
+  const groups = (0, import_react5.useMemo)(
     () => deriveTagGroups(list, sessionIds, rowState, statuses, {
       tags,
       sessionTags,
@@ -3985,7 +4148,7 @@ function TagGroups({
       resetKey: animationResetKey,
       children: [
         groups.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(EmptySessions, { rowState, statusFilter, onLeaveArchivedOnly, t }),
-        groups.map((group) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_react4.Fragment, { children: [
+        groups.map((group) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_react5.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
             TimeBucketRowItem,
             {
@@ -4070,7 +4233,7 @@ function SearchResults({
   const list = useSessions((s) => s);
   const statuses = useSessionStatus((s) => s);
   const currentRemote = remote.query === query ? remote : { query, status: "loading", items: [], hasMore: false };
-  const results = (0, import_react4.useMemo)(
+  const results = (0, import_react5.useMemo)(
     () => deriveSearchResults(
       list,
       workspaces,
@@ -4158,7 +4321,7 @@ function WorkspaceBrowser({
   const list = useSessions((state) => state);
   const storedWorkspaces = useWorkspaces((state) => state.items);
   const defaultWorkspaceName = t("workspace.defaultName");
-  const workspaces = (0, import_react4.useMemo)(
+  const workspaces = (0, import_react5.useMemo)(
     () => storedWorkspaces.map((workspace) => ({
       ...workspace,
       title: workspaceDisplayTitle(workspace.title, defaultWorkspaceName)
@@ -4171,6 +4334,7 @@ function WorkspaceBrowser({
   const pinnedSessionIds = useWorkspaces((state) => state.pinnedSessionIds);
   const directoryFlowAvailable = useDirectoryFlow((occupied) => occupied);
   const groupBy = useStore((s) => s.groupBy);
+  const repositoryView = useRepositoryView(workspaces);
   const orderBy = useStore((s) => s.orderBy);
   const archivedFilter = useStore((s) => s.archivedFilter ?? "default");
   const statusFilter = useStore((s) => s.statusFilter ?? "all");
@@ -4181,7 +4345,7 @@ function WorkspaceBrowser({
   const tags = useStore((s) => s.tags ?? NO_TAGS);
   const sessionTags = useStore((s) => s.sessionTags ?? NO_APPEARANCE);
   const tagExpansion = useStore((s) => s.tagExpansion ?? NO_FOLDS);
-  const tagsBySession = (0, import_react4.useMemo)(() => {
+  const tagsBySession = (0, import_react5.useMemo)(() => {
     if (tags.length === 0) return NO_TAGS_BY_SESSION;
     const byId = new Map(tags.map((tag) => [tag.id, tag]));
     const lookup = {};
@@ -4207,20 +4371,20 @@ function WorkspaceBrowser({
   const workspaceReady = workspacePhase === "ready" && workspaceStreamState !== "loading";
   const mainSessionId2 = Object.values(list.byId).find((session) => (session.retainedBy.mainView ?? 0) > 0)?.id;
   const currentBlank = mainSessionId2 !== void 0 && list.byId[mainSessionId2]?.blank === true ? mainSessionId2 : void 0;
-  const ungroupedMemberIds = (0, import_react4.useMemo)(() => {
+  const ungroupedMemberIds = (0, import_react5.useMemo)(() => {
     const accounted = new Set(workspaces.flatMap((workspace) => workspace.sessionIds));
     return list.ids.filter((id) => list.byId[id] !== void 0 && !accounted.has(id));
   }, [list, workspaces]);
-  const orderState = (0, import_react4.useMemo)(
+  const orderState = (0, import_react5.useMemo)(
     () => ({ pinnedSessionIds, archivedSessionIds }),
     [archivedSessionIds, pinnedSessionIds]
   );
-  const rowState = (0, import_react4.useMemo)(
+  const rowState = (0, import_react5.useMemo)(
     () => ({ ...orderState, archivedFilter }),
     [orderState, archivedFilter]
   );
-  const flatMemberIds = (0, import_react4.useMemo)(() => sessionMemberIds(list), [list]);
-  const orderedWorkspaces = (0, import_react4.useMemo)(() => workspaces.map((workspace) => {
+  const flatMemberIds = (0, import_react5.useMemo)(() => sessionMemberIds(list), [list]);
+  const orderedWorkspaces = (0, import_react5.useMemo)(() => workspaces.map((workspace) => {
     const memberIds = workspace.sessionIds;
     const baseOrder = orderBy === "updated" ? orderByRecency(memberIds, list.byId) : reconcileManualOrder(memberIds, sessionOrderByAccount[workspace.workspaceId], list.byId, orderState);
     return {
@@ -4231,14 +4395,14 @@ function WorkspaceBrowser({
       )
     };
   }), [currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, workspaces]);
-  const orderedUngroupedSessionIds = (0, import_react4.useMemo)(() => {
+  const orderedUngroupedSessionIds = (0, import_react5.useMemo)(() => {
     const baseOrder = orderBy === "updated" ? orderByRecency(ungroupedMemberIds, list.byId) : reconcileManualOrder(ungroupedMemberIds, sessionOrderByAccount[UNGROUPED_KEY], list.byId, orderState);
     return pinCurrentBlank(
       baseOrder,
       currentBlank !== void 0 && ungroupedMemberIds.includes(currentBlank) ? currentBlank : void 0
     );
   }, [currentBlank, list.byId, orderBy, orderState, sessionOrderByAccount, ungroupedMemberIds]);
-  const orderedFlatSessionIds = (0, import_react4.useMemo)(() => {
+  const orderedFlatSessionIds = (0, import_react5.useMemo)(() => {
     const baseOrder = orderBy === "updated" ? orderByRecency(flatMemberIds, list.byId) : reconcileManualOrder(flatMemberIds, sessionOrderByAccount[FLAT_SESSION_ORDER_KEY], list.byId, orderState);
     return pinCurrentBlank(
       baseOrder,
@@ -4246,7 +4410,7 @@ function WorkspaceBrowser({
     );
   }, [currentBlank, flatMemberIds, list.byId, orderBy, orderState, sessionOrderByAccount]);
   const sessionStatuses2 = useSessionStatus((state) => state);
-  const statusCounts = (0, import_react4.useMemo)(() => {
+  const statusCounts = (0, import_react5.useMemo)(() => {
     const rows = deriveFlat(list, orderedFlatSessionIds, rowState, sessionStatuses2);
     return {
       all: rows.length,
@@ -4255,7 +4419,7 @@ function WorkspaceBrowser({
       unread: rows.filter((row) => matchesStatusFilter(row, "unread")).length
     };
   }, [list, orderedFlatSessionIds, rowState, sessionStatuses2]);
-  const workspaceLabelOf = (0, import_react4.useMemo)(() => {
+  const workspaceLabelOf = (0, import_react5.useMemo)(() => {
     if (!showWorkspaceName) return void 0;
     const labels = /* @__PURE__ */ new Map();
     for (const workspace of workspaces) {
@@ -4263,7 +4427,7 @@ function WorkspaceBrowser({
     }
     return (id) => labels.get(id);
   }, [workspaces, showWorkspaceName]);
-  const typeScaleStyle = (0, import_react4.useMemo)(() => {
+  const typeScaleStyle = (0, import_react5.useMemo)(() => {
     const preset = TEXT_SCALE_CSS[textScale];
     return {
       "--dsh-sidebar-title-size": preset.title,
@@ -4275,12 +4439,12 @@ function WorkspaceBrowser({
       "--dsh-sidebar-group-gap": preset.groupGap
     };
   }, [textScale]);
-  const activeSessionOrders = (0, import_react4.useMemo)(() => Object.fromEntries([
+  const activeSessionOrders = (0, import_react5.useMemo)(() => Object.fromEntries([
     ...orderedWorkspaces.map((workspace) => [workspace.workspaceId, workspace.sessionIds]),
     [UNGROUPED_KEY, orderedUngroupedSessionIds],
     [FLAT_SESSION_ORDER_KEY, orderedFlatSessionIds]
   ]), [orderedFlatSessionIds, orderedUngroupedSessionIds, orderedWorkspaces]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (workspacePhase !== "ready") return;
     actions.retainAccountKeys([
       UNGROUPED_KEY,
@@ -4288,7 +4452,7 @@ function WorkspaceBrowser({
       ...workspaces.map((workspace) => workspace.workspaceId)
     ]);
   }, [actions.retainAccountKeys, workspacePhase, workspaces]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (list.phase !== "ready" || workspaceReady || orderBy !== "manual" || currentBlank === void 0) return;
     const changed = {};
     for (const [key, ids] of Object.entries(activeSessionOrders)) {
@@ -4308,7 +4472,7 @@ function WorkspaceBrowser({
     workspacePhase,
     workspaceReady
   ]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (list.phase !== "ready" || !workspaceReady || orderBy !== "manual" || currentBlank === void 0) return;
     const moved = Object.entries(activeSessionOrders).some(([key, ids]) => ids[0] === currentBlank && sessionOrderByAccount[key]?.[0] !== currentBlank);
     if (moved) actions.syncSessionOrders(activeSessionOrders);
@@ -4324,11 +4488,11 @@ function WorkspaceBrowser({
   const saveSessionOrder = (accountKey, order) => {
     actions.setSessionOrder(accountKey, order, activeSessionOrders);
   };
-  const [query, setQuery] = (0, import_react4.useState)("");
-  const [searchExpanded, setSearchExpanded] = (0, import_react4.useState)(false);
-  const [searchSpacingMotionEnabled, setSearchSpacingMotionEnabled] = (0, import_react4.useState)(false);
-  const [searchOnExpand, setSearchOnExpand] = (0, import_react4.useState)(false);
-  const [lastSearchRequest, setLastSearchRequest] = (0, import_react4.useState)(0);
+  const [query, setQuery] = (0, import_react5.useState)("");
+  const [searchExpanded, setSearchExpanded] = (0, import_react5.useState)(false);
+  const [searchSpacingMotionEnabled, setSearchSpacingMotionEnabled] = (0, import_react5.useState)(false);
+  const [searchOnExpand, setSearchOnExpand] = (0, import_react5.useState)(false);
+  const [lastSearchRequest, setLastSearchRequest] = (0, import_react5.useState)(0);
   if (lastSearchRequest !== shortcutState.searchRequest) {
     setLastSearchRequest(shortcutState.searchRequest);
     if (shortcutState.searchRequest !== 0) {
@@ -4342,22 +4506,22 @@ function WorkspaceBrowser({
     setSearchSpacingMotionEnabled(wide);
     setSearchExpanded(expanded);
   };
-  const [revealSessionId, setRevealSessionId] = (0, import_react4.useState)(void 0);
+  const [revealSessionId, setRevealSessionId] = (0, import_react5.useState)(void 0);
   const normalizedQuery = sanitizeSearchQuery(query).trim();
-  const [remoteSearch, setRemoteSearch] = (0, import_react4.useState)({
+  const [remoteSearch, setRemoteSearch] = (0, import_react5.useState)({
     query: "",
     status: "idle",
     items: [],
     hasMore: false
   });
-  const searchRoot = (0, import_react4.useRef)(null);
-  const searchInput = (0, import_react4.useRef)(null);
+  const searchRoot = (0, import_react5.useRef)(null);
+  const searchInput = (0, import_react5.useRef)(null);
   const { bindScrollerRef } = useSectionScroller();
-  const focusSearch = (0, import_react4.useCallback)(() => {
+  const focusSearch = (0, import_react5.useCallback)(() => {
     searchInput.current?.focus({ preventScroll: true });
   }, []);
   const wsPickerOpen = shortcutState.addRequested;
-  const wsPlusRef = (0, import_react4.useRef)(null);
+  const wsPlusRef = (0, import_react5.useRef)(null);
   const workspaceActionRequest = useWorkspaceActionRequest((value) => value);
   const openSearchResult = (sessionId) => {
     if (archivedSessionIds.includes(sessionId)) {
@@ -4372,10 +4536,10 @@ function WorkspaceBrowser({
   const acknowledgeSessionReveal = (sessionId) => {
     setRevealSessionId((current2) => current2 === sessionId ? void 0 : current2);
   };
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (normalizedQuery !== "") setRevealSessionId(void 0);
   }, [normalizedQuery]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (wide && searchOnExpand) {
       const timer = window.setTimeout(() => {
         focusSearch();
@@ -4386,7 +4550,7 @@ function WorkspaceBrowser({
       };
     }
   }, [wide, searchOnExpand, focusSearch]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (shortcutState.searchRequest === 0) return;
     closeAddWorkspace();
     if (!wide || searchInput.current?.closest("[inert]")) {
@@ -4394,11 +4558,11 @@ function WorkspaceBrowser({
       expandSidebar();
     } else focusSearch();
   }, [shortcutState.searchRequest, focusSearch]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (!wide || !searchExpanded || searchOnExpand) return;
     focusSearch();
   }, [wide, searchExpanded, searchOnExpand, focusSearch]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (!wide || !searchExpanded || searchOnExpand) return;
     const onClick = (event) => {
       if (!(event.target instanceof Node) || searchRoot.current?.contains(event.target) === true) return;
@@ -4411,7 +4575,7 @@ function WorkspaceBrowser({
       document.removeEventListener("click", onClick);
     };
   }, [normalizedQuery, wide, searchExpanded, searchOnExpand]);
-  (0, import_react4.useEffect)(() => {
+  (0, import_react5.useEffect)(() => {
     if (normalizedQuery === "") {
       setRemoteSearch({ query: "", status: "idle", items: [], hasMore: false });
       return;
@@ -4709,7 +4873,9 @@ function WorkspaceBrowser({
         workspaceReady,
         workspaceIcons,
         tagsBySession,
-        nestWorkspaces: groupBy === "workspace-tree",
+        nestWorkspaces: groupBy === "workspace-tree" || groupBy === "repository",
+        gitParents: groupBy === "repository" ? repositoryView.parents : void 0,
+        gitInfos: groupBy === "repository" ? repositoryView.infos : void 0,
         animationResetKey: `${groupBy}/${orderBy}/${archivedFilter}/${statusFilter}`,
         statusFilter,
         groupExpansion,
@@ -5169,6 +5335,7 @@ var zh = {
   "groupBy.label": "分组方式",
   "groupBy.workspace": "按工作区",
   "groupBy.workspaceTree": "按工作区树",
+  "groupBy.repository": "按仓库",
   "groupBy.flat": "单列表",
   "groupBy.time": "按时间",
   "groupBy.tag": "按标签",
@@ -5308,6 +5475,7 @@ var en = {
   "groupBy.label": "Group by",
   "groupBy.workspace": "WorkSpace",
   "groupBy.workspaceTree": "Workspace Tree",
+  "groupBy.repository": "By repository",
   "groupBy.flat": "In one list",
   "groupBy.time": "By time",
   "groupBy.tag": "By tag",
@@ -5447,6 +5615,7 @@ var ja = {
   "groupBy.label": "グループ化",
   "groupBy.workspace": "ワークスペース",
   "groupBy.workspaceTree": "ワークスペースツリー",
+  "groupBy.repository": "リポジトリ別",
   "groupBy.flat": "1つのリスト",
   "groupBy.time": "時間別",
   "groupBy.tag": "タグ別",
@@ -5586,6 +5755,7 @@ var es = {
   "groupBy.label": "Agrupar por",
   "groupBy.workspace": "Espacio de trabajo",
   "groupBy.workspaceTree": "Árbol del espacio de trabajo",
+  "groupBy.repository": "Por repositorio",
   "groupBy.flat": "en una lista",
   "groupBy.time": "Por tiempo",
   "groupBy.tag": "Por etiqueta",
@@ -5725,6 +5895,7 @@ var fr = {
   "groupBy.label": "Regrouper par",
   "groupBy.workspace": "Espace de travail",
   "groupBy.workspaceTree": "Arborescence de l'espace de travail",
+  "groupBy.repository": "Par dépôt",
   "groupBy.flat": "Dans une liste",
   "groupBy.time": "Par date",
   "groupBy.tag": "Par étiquette",
@@ -5864,6 +6035,7 @@ var de = {
   "groupBy.label": "Gruppieren nach",
   "groupBy.workspace": "WorkSpace",
   "groupBy.workspaceTree": "Arbeitsbereichsbaum",
+  "groupBy.repository": "Nach Repository",
   "groupBy.flat": "In einer Liste",
   "groupBy.time": "Nach Zeit",
   "groupBy.tag": "Nach Tag",
@@ -6003,6 +6175,7 @@ var ru = {
   "groupBy.label": "Группировать по",
   "groupBy.workspace": "Рабочее пространство",
   "groupBy.workspaceTree": "Дерево рабочей области",
+  "groupBy.repository": "По репозиторию",
   "groupBy.flat": "В одном списке",
   "groupBy.time": "По времени",
   "groupBy.tag": "По метке",
@@ -6142,6 +6315,7 @@ var pt = {
   "groupBy.label": "Agrupar por",
   "groupBy.workspace": "Espaço de trabalho",
   "groupBy.workspaceTree": "Árvore do espaço de trabalho",
+  "groupBy.repository": "Por repositório",
   "groupBy.flat": "Em uma lista",
   "groupBy.time": "Por tempo",
   "groupBy.tag": "Por etiqueta",
@@ -6282,6 +6456,7 @@ var MAX_APPEARANCE_ENTRIES = 400;
 var PLUS_KEY = "dsh.workspace.view.sidebar-view.v1";
 var PLUS_INIT = {
   timeMode: false,
+  worktreeMode: false,
   statusFilter: "all",
   timeBucketExpansion: {},
   textScale: "normal",
@@ -6339,6 +6514,7 @@ function readPlus() {
     const tagIds = new Set(tags.map((tag) => tag.id));
     const plus = {
       timeMode: parsed.timeMode === true,
+      worktreeMode: parsed.worktreeMode === true,
       statusFilter: typeof parsed.statusFilter === "string" ? parsed.statusFilter : "all",
       timeBucketExpansion: typeof parsed.timeBucketExpansion === "object" && parsed.timeBucketExpansion !== null ? parsed.timeBucketExpansion : {},
       textScale: isTextScale(parsed.textScale) ? parsed.textScale : PLUS_INIT.textScale,
@@ -6378,6 +6554,7 @@ function setPlus(patch) {
 var PICKED = [
   "groupBy.time",
   "groupBy.tag",
+  "groupBy.repository",
   "timeBucket.pinned",
   "timeBucket.today",
   "timeBucket.yesterday",
@@ -6524,12 +6701,12 @@ function makeSelectorHook(snapRef, hub) {
     };
   };
   return function useStore(sel, eq) {
-    const cache = React2.useRef(void 0);
+    const cache2 = React2.useRef(void 0);
     const get = () => {
       const next = sel(snapRef.current);
-      const prev = cache.current;
+      const prev = cache2.current;
       if (prev !== void 0 && (prev.value === next || eq !== void 0 && eq(prev.value, next))) return prev.value;
-      cache.current = { value: next };
+      cache2.current = { value: next };
       return next;
     };
     return React2.useSyncExternalStore(subscribe, get);
@@ -6556,7 +6733,7 @@ function Seat(props) {
   const plus = React2.useSyncExternalStore(plusSubscribe, () => plusState);
   const snapshot = React2.useMemo(() => ({
     ...shippedState,
-    groupBy: plus.timeMode ? "time" : shippedState["groupBy"],
+    groupBy: plus.timeMode ? "time" : plus.worktreeMode ? "repository" : shippedState["groupBy"],
     statusFilter: plus.statusFilter,
     timeBucketExpansion: plus.timeBucketExpansion,
     textScale: plus.textScale,
@@ -6578,10 +6755,14 @@ function Seat(props) {
     ...shippedActions,
     setGroupBy: (mode) => {
       if (mode === "time") {
-        setPlus({ timeMode: true });
+        setPlus({ timeMode: true, worktreeMode: false });
         return;
       }
-      if (plusState.timeMode) setPlus({ timeMode: false });
+      if (mode === "repository") {
+        setPlus({ worktreeMode: true, timeMode: false });
+        return;
+      }
+      if (plusState.timeMode || plusState.worktreeMode) setPlus({ timeMode: false, worktreeMode: false });
       shippedActions["setGroupBy"]?.(mode);
     },
     setStatusFilter: (filter) => setPlus({ statusFilter: filter }),
@@ -6640,6 +6821,18 @@ function apply(ctx) {
     console.info("[dsh-sidebar-view] slots service unavailable; leaving the shipped sidebar in place");
     return;
   }
+  const gitReader = () => {
+    try {
+      const direct = ctx.get("remote.workspaceFiles");
+      if (direct !== void 0) return direct;
+      const remote = ctx.get("remote");
+      return remote?.workspaceFiles;
+    } catch {
+      return void 0;
+    }
+  };
+  configureGitReader(gitReader);
+  ctx.effect(() => () => configureGitReader(() => void 0), "dsh-sidebar-view: release git reader");
   const seated = /* @__PURE__ */ new Map();
   const locale = ctx.get("locale");
   const contextMenus = ctx.get("contextMenus");
@@ -6722,7 +6915,7 @@ function apply(ctx) {
   if (existing) return
   var el = document.createElement('style')
   el.setAttribute('data-plugin', id)
-  el.textContent = "/* src/browser/rows/AppearanceDialogs.module.css */\n.AppearanceDialogs_panel {\n  position: fixed;\n  z-index: 1200;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  width: 272px;\n  padding: 6px;\n  border-radius: var(--dsw-radius-md);\n  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2));\n  backdrop-filter: var(--dsw-menu-backdrop-filter, blur(20px));\n  box-shadow: var(--dsw-elevation-prominent);\n  color: var(--dsw-alias-label-primary);\n  outline: none;\n}\n.AppearanceDialogs_head {\n  display: flex;\n  align-items: baseline;\n  gap: 6px;\n  min-width: 0;\n  padding: 2px 4px 0;\n}\n.AppearanceDialogs_headTitle {\n  flex: none;\n  color: var(--dsw-alias-label-primary);\n  font-size: 12px;\n  font-weight: 600;\n  line-height: 16px;\n}\n.AppearanceDialogs_headScope {\n  min-width: 0;\n  overflow: hidden;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 11px;\n  line-height: 16px;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.AppearanceDialogs_toolbar {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.AppearanceDialogs_tabs {\n  display: flex;\n  flex: none;\n  gap: 2px;\n  padding: 2px;\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n.AppearanceDialogs_tab {\n  height: 22px;\n  padding: 0 8px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font: inherit;\n  font-size: 11px;\n  line-height: 16px;\n  cursor: pointer;\n}\n.AppearanceDialogs_tabOn {\n  background: var(--dsw-alias-bg-layer-1);\n  box-shadow: var(--dsw-elevation-soft);\n  color: var(--dsw-alias-label-primary);\n}\n.AppearanceDialogs_search {\n  flex: 1;\n  min-width: 0;\n  height: 24px;\n  padding: 0 6px;\n  border: 0.5px solid var(--dsw-alias-border-l2);\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 11px;\n}\n.AppearanceDialogs_scroll {\n  max-height: 224px;\n  margin: 0 -4px;\n  padding: 0 4px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.AppearanceDialogs_groupLabel {\n  margin: 6px 2px 3px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 10px;\n  font-weight: 500;\n  line-height: 14px;\n}\n.AppearanceDialogs_groupLabel:first-child {\n  margin-top: 0;\n}\n.AppearanceDialogs_grid {\n  display: grid;\n  grid-template-columns: repeat(7, 1fr);\n  gap: 2px;\n}\n.AppearanceDialogs_cell {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  height: 30px;\n  min-width: 0;\n  padding: 0;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 16px;\n  line-height: 1;\n  cursor: pointer;\n}\n.AppearanceDialogs_cellOn {\n  background: var(--dsw-alias-interactive-bg-hover);\n  box-shadow: inset 0 0 0 1px var(--dsw-alias-state-business-primary);\n  color: var(--dsw-alias-label-primary);\n}\n.AppearanceDialogs_empty {\n  padding: 16px 8px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 11px;\n  text-align: center;\n}\n.AppearanceDialogs_footer {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding-top: 6px;\n  border-top: 0.5px solid var(--dsw-alias-border-l1);\n}\n.AppearanceDialogs_textButton {\n  height: 24px;\n  padding: 0 6px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font: inherit;\n  font-size: 11px;\n  cursor: pointer;\n}\n.AppearanceDialogs_currentGlyph {\n  display: inline-flex;\n  align-items: center;\n  margin-inline-start: auto;\n  color: var(--dsw-alias-label-tertiary);\n}\n.AppearanceDialogs_primaryButton {\n  height: 24px;\n  padding: 0 12px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-label-primary);\n  color: var(--dsw-alias-bg-base);\n  font: inherit;\n  font-size: 11px;\n  font-weight: 600;\n  cursor: pointer;\n}\n.AppearanceDialogs_swatches {\n  display: grid;\n  grid-template-columns: repeat(5, 1fr);\n  gap: 6px;\n  padding: 2px 0;\n}\n.AppearanceDialogs_swatchButton {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  height: 34px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  cursor: pointer;\n}\n.AppearanceDialogs_swatch {\n  width: 20px;\n  height: 20px;\n  border-radius: 50%;\n}\n.AppearanceDialogs_swatchOn {\n  background: var(--dsw-alias-interactive-bg-hover);\n  box-shadow: inset 0 0 0 1.5px var(--dsw-alias-label-primary);\n}\n.AppearanceDialogs_tagRows {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  max-height: 148px;\n  margin: 0 -2px;\n  padding: 0 2px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.AppearanceDialogs_tagRow {\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  border-radius: var(--dsw-radius-sm);\n}\n.AppearanceDialogs_tagRowOn {\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n.AppearanceDialogs_tagRowEditing {\n  background: var(--dsw-alias-interactive-bg-hover);\n  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l4);\n}\n.AppearanceDialogs_tagRowMain {\n  flex: 1;\n  min-width: 0;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 26px;\n  padding: 0 6px;\n  border: 0;\n  border-radius: inherit;\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font: inherit;\n  font-size: 11px;\n  line-height: 16px;\n  text-align: start;\n  cursor: pointer;\n}\n.AppearanceDialogs_tagRowOn .AppearanceDialogs_tagRowMain {\n  color: var(--dsw-alias-label-primary);\n}\n.AppearanceDialogs_tagRowDot {\n  flex: none;\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n}\n.AppearanceDialogs_tagRowLabel {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.AppearanceDialogs_tagRowAction {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary);\n  cursor: pointer;\n}\n.AppearanceDialogs_tagRowNew {\n  align-self: flex-start;\n  display: inline-flex;\n  align-items: center;\n  height: 24px;\n  padding: 0 6px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary);\n  font: inherit;\n  font-size: 11px;\n  cursor: pointer;\n}\n.AppearanceDialogs_editorLabel {\n  padding-top: 2px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 10px;\n  line-height: 14px;\n}\n.AppearanceDialogs_dangerPrimary {\n  background: var(--dsw-alias-state-error-primary);\n  color: #fff;\n}\n.AppearanceDialogs_nameRow {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.AppearanceDialogs_nameLabel {\n  flex: none;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 11px;\n  line-height: 16px;\n}\n.AppearanceDialogs_nameInput {\n  flex: 1;\n  min-width: 0;\n  height: 26px;\n  padding: 0 8px;\n  border: 0.5px solid var(--dsw-alias-border-l2);\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 12px;\n}\n.AppearanceDialogs_nameInput::placeholder {\n  color: var(--dsw-alias-label-tertiary);\n}\n@media (hover: hover) {\n  .AppearanceDialogs_tab:hover,\n  .AppearanceDialogs_textButton:hover,\n  .AppearanceDialogs_tagRowMain:hover,\n  .AppearanceDialogs_tagRowNew:hover {\n    color: var(--dsw-alias-label-primary);\n  }\n  .AppearanceDialogs_tagRowAction:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n    color: var(--dsw-alias-label-primary);\n  }\n  .AppearanceDialogs_tagRowDanger:hover {\n    color: var(--dsw-alias-state-error-primary);\n  }\n  .AppearanceDialogs_cell:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n    color: var(--dsw-alias-label-primary);\n  }\n  .AppearanceDialogs_swatchButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.AppearanceDialogs_tab:focus-visible,\n.AppearanceDialogs_cell:focus-visible,\n.AppearanceDialogs_swatchButton:focus-visible,\n.AppearanceDialogs_tagRowMain:focus-visible,\n.AppearanceDialogs_tagRowAction:focus-visible,\n.AppearanceDialogs_tagRowNew:focus-visible,\n.AppearanceDialogs_nameInput:focus-visible,\n.AppearanceDialogs_textButton:focus-visible,\n.AppearanceDialogs_primaryButton:focus-visible,\n.AppearanceDialogs_search:focus-visible {\n  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));\n  outline-offset: -2px;\n}\n\n/* src/browser/rows/WorkspaceBrowser.module.css */\n.WorkspaceBrowser_root {\n  --workspace-toolbar-height: 36px;\n  --workspace-toolbar-gap: 0px;\n  position: relative;\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) {\n  flex: none;\n  max-height: 100cqh;\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail):has(.WorkspaceBrowser_searchExpanded) {\n  height: 100cqh;\n}\n.WorkspaceBrowser_iconButton {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  padding: 0;\n  background: transparent;\n  cursor: pointer;\n  color: var(--dsw-alias-label-secondary);\n}\n.WorkspaceBrowser_iconButton:focus-visible,\n.WorkspaceBrowser_searchButton:focus-visible,\n.WorkspaceBrowser_clearButton:focus-visible {\n  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));\n  outline-offset: -2px;\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_iconButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.WorkspaceBrowser_viewOptionsMenu {\n  min-width: 200px;\n}\n.WorkspaceBrowser_textScaleRow {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-height: 30px;\n  padding: 4px 8px;\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_textScaleLabel {\n  flex: none;\n}\n.WorkspaceBrowser_textScaleTrack {\n  display: flex;\n  flex: none;\n  gap: 2px;\n  margin-inline-start: auto;\n  padding: 2px;\n  border-radius: var(--dsw-radius-md);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n.WorkspaceBrowser_textScaleOption {\n  height: 22px;\n  padding: 0 8px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font: inherit;\n  font-size: 12px;\n  line-height: 18px;\n  white-space: nowrap;\n  cursor: pointer;\n  transition: color 120ms ease;\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_textScaleOption:hover {\n    color: var(--dsw-alias-label-primary);\n  }\n}\n.WorkspaceBrowser_textScaleOptionOn {\n  background: var(--dsw-alias-bg-layer-1);\n  box-shadow: var(--dsw-elevation-soft);\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_textScaleOption:focus-visible {\n  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));\n  outline-offset: -2px;\n}\n.WorkspaceBrowser_sectionHeader {\n  flex: none;\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 4px;\n  height: var(--workspace-toolbar-height);\n  padding-left: var(--dsh-sidebar-row-padding);\n  margin-bottom: var(--workspace-toolbar-gap);\n  box-sizing: border-box;\n  border-radius: var(--dsw-radius-md);\n  overflow: hidden;\n  color: var(--dsw-alias-label-tertiary);\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_sectionHeader.WorkspaceBrowser_searchSpacingMotion {\n  transition:\n    margin-right 180ms var(--ds-ease-in-out),\n    padding-inline 180ms var(--ds-ease-in-out),\n    gap 180ms var(--ds-ease-in-out);\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_sectionHeader:not(:has(.WorkspaceBrowser_searchExpanded)) {\n  margin-right: -4px;\n  padding-right: 1px;\n}\n.WorkspaceBrowser_sectionLabel {\n  position: relative;\n  left: -1px;\n  flex: none;\n  max-width: 45%;\n  min-width: 0;\n  overflow: hidden;\n  white-space: nowrap;\n  line-height: 20px;\n  opacity: 1;\n  visibility: visible;\n  transition:\n    max-width 180ms var(--ds-ease-in-out),\n    margin-right 180ms var(--ds-ease-in-out),\n    opacity 120ms var(--ds-ease-in-out),\n    transform 180ms var(--ds-ease-in-out),\n    visibility 0s linear;\n}\n.WorkspaceBrowser_sectionLabelHidden {\n  max-width: 0;\n  margin-right: -4px;\n  opacity: 0;\n  transform: translateX(-4px);\n  visibility: hidden;\n  transition-delay:\n    0s,\n    0s,\n    0s,\n    0s,\n    180ms;\n}\n.WorkspaceBrowser_searchSlot {\n  flex: 1;\n  max-width: 28px;\n  min-width: 0;\n  display: flex;\n  align-items: center;\n  margin-left: auto;\n  padding-left: 0;\n  box-sizing: border-box;\n  transition: max-width 180ms var(--ds-ease-in-out), padding-left 180ms var(--ds-ease-in-out);\n}\n.WorkspaceBrowser_searchSlotExpanded {\n  max-width: 100%;\n  padding-left: 0;\n}\n.WorkspaceBrowser_headerActions {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n  max-width: 60px;\n  opacity: 1;\n  overflow: hidden;\n  visibility: visible;\n  transition:\n    max-width 180ms var(--ds-ease-in-out),\n    opacity 120ms var(--ds-ease-in-out),\n    transform 180ms var(--ds-ease-in-out),\n    visibility 0s linear;\n}\n.WorkspaceBrowser_headerActionsHidden {\n  max-width: 0;\n  opacity: 0;\n  transform: translateX(4px);\n  visibility: hidden;\n  pointer-events: none;\n  transition-delay:\n    0s,\n    0s,\n    0s,\n    180ms;\n}\n.WorkspaceBrowser_search {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 0;\n  width: 100%;\n  height: 28px;\n  margin: 0;\n  padding: 0;\n  box-sizing: border-box;\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  cursor: text;\n  color: var(--dsw-alias-label-secondary);\n  overflow: hidden;\n  transition:\n    width 180ms var(--ds-ease-in-out),\n    padding 180ms var(--ds-ease-in-out),\n    border-color 180ms var(--ds-ease-in-out),\n    background-color 180ms var(--ds-ease-in-out);\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_sectionHeader:has(.WorkspaceBrowser_searchExpanded) {\n  margin-right: 0;\n  padding-inline: calc(var(--dsh-sidebar-paint-inset) + 1px);\n  gap: 0;\n}\n.WorkspaceBrowser_sectionHeader:has(.WorkspaceBrowser_searchExpanded) .WorkspaceBrowser_sectionLabelHidden {\n  margin-right: 0;\n}\n.WorkspaceBrowser_searchExpanded {\n  width: 100%;\n  height: 32px;\n  margin-inline: 0;\n  padding: 0 4px 0 0;\n  border: 0.5px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md);\n  background: transparent;\n  color: var(--dsw-alias-label-caption);\n}\n.WorkspaceBrowser_searchButton {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  padding: 0;\n  background: transparent;\n  cursor: pointer;\n  color: inherit;\n}\n.WorkspaceBrowser_searchExpanded .WorkspaceBrowser_searchButton {\n  width: 28px;\n  height: 32px;\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_searchButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n  .WorkspaceBrowser_searchExpanded .WorkspaceBrowser_searchButton:hover {\n    background: transparent;\n  }\n}\n.WorkspaceBrowser_searchInput {\n  flex: 1;\n  width: 0;\n  min-width: 0;\n  border: none;\n  outline: none;\n  background: transparent;\n  opacity: 0;\n  pointer-events: none;\n  font-size: 13px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-primary);\n  transition: opacity 120ms var(--ds-ease-in-out);\n}\n.WorkspaceBrowser_searchExpanded .WorkspaceBrowser_searchInput {\n  margin-left: -2px;\n  opacity: 1;\n  pointer-events: auto;\n}\n.WorkspaceBrowser_searchInput::placeholder {\n  color: var(--dsw-alias-label-tertiary);\n}\n.WorkspaceBrowser_clearButton {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 24px;\n  height: 24px;\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  padding: 0;\n  background: transparent;\n  cursor: pointer;\n  color: var(--dsw-alias-label-secondary);\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_clearButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_sectionHeader {\n  gap: 0;\n  padding-left: 0;\n  margin-bottom: 12px;\n  justify-content: flex-start;\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_headerActions {\n  max-width: none;\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_iconButton {\n  width: 36px;\n  height: 36px;\n  border-radius: var(--dsw-radius-md);\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_search {\n  width: 36px;\n  height: 36px;\n  padding: 0;\n  margin: 0 0 12px;\n  gap: 0;\n  border-radius: var(--dsw-radius-md);\n  border-color: transparent;\n  background: transparent;\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_searchButton {\n  width: 36px;\n  height: 36px;\n  border-radius: var(--dsw-radius-md);\n  color: var(--dsw-alias-label-primary);\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_rail .WorkspaceBrowser_searchButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.WorkspaceBrowser_statusTabs {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 2px;\n  height: 28px;\n  padding-inline: var(--dsh-sidebar-row-padding);\n  margin-bottom: 2px;\n  overflow-x: auto;\n  scrollbar-width: none;\n}\n.WorkspaceBrowser_statusTabs::-webkit-scrollbar {\n  display: none;\n}\n.WorkspaceBrowser_statusTab {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding-inline: 8px;\n  border: none;\n  border-radius: var(--dsw-radius-md);\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary);\n  font: inherit;\n  font-size: 12px;\n  line-height: 22px;\n  cursor: pointer;\n}\n.WorkspaceBrowser_statusTab:focus-visible {\n  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));\n  outline-offset: -1px;\n}\n.WorkspaceBrowser_statusTabActive,\n.WorkspaceBrowser_statusTabActive:focus-visible {\n  background: var(--dsw-alias-interactive-bg-hover);\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_statusTabCount {\n  font-variant-numeric: tabular-nums;\n  color: var(--dsw-alias-label-caption);\n}\n.WorkspaceBrowser_statusTabActive .WorkspaceBrowser_statusTabCount {\n  color: var(--dsw-alias-label-secondary);\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_statusTab:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.WorkspaceBrowser_listArea {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  overflow: visible;\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_listArea {\n  display: block;\n  margin-left: -4px;\n  margin-right: calc(2px - var(--dsh-sidebar-inline-padding));\n  padding-left: 4px;\n  padding-right: calc(var(--dsh-sidebar-inline-padding) - var(--dsh-scrollbar-width) - 2px);\n  overflow-x: hidden;\n  overflow-y: auto;\n  scrollbar-gutter: stable;\n}\n@container scroll-state(scrollable: bottom) {\n  .WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_listArea {\n    overflow-y: hidden;\n  }\n}\n.WorkspaceBrowser_treeBody {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n}\n.WorkspaceBrowser_wide {\n  animation: WorkspaceBrowser_wide-in 200ms var(--ds-ease-in-out);\n}\n@keyframes WorkspaceBrowser_wide-in {\n  from {\n    opacity: 0;\n  }\n}\n.WorkspaceBrowser_list {\n  flex: 1;\n  min-height: 0;\n  overflow: visible;\n  padding-bottom: 16px;\n}\n.WorkspaceBrowser_flatList > * + *,\n.WorkspaceBrowser_searchTree > [role=treeitem] + [role=treeitem],\n.WorkspaceBrowser_groupSection > * + * {\n  margin-top: var(--dsh-sidebar-row-gap, 2px);\n}\n.WorkspaceBrowser_searchStatus {\n  padding: 10px 12px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary);\n}\n.WorkspaceBrowser_skeletonRow {\n  display: flex;\n  align-items: flex-start;\n  gap: var(--dsh-sidebar-label-gap);\n  box-sizing: border-box;\n  min-height: 48px;\n  padding: 6px var(--dsh-sidebar-row-padding) 7px;\n}\n.WorkspaceBrowser_skeletonDot {\n  flex: none;\n  width: 16px;\n  height: 16px;\n  border-radius: 50%;\n  corner-shape: round;\n}\n.WorkspaceBrowser_skeletonBars {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n}\n.WorkspaceBrowser_skeletonDot,\n.WorkspaceBrowser_skeletonBar {\n  background: var(--dsw-alias-bg-skeleton);\n  animation: WorkspaceBrowser_search-skeleton 2s cubic-bezier(0.36, 0, 0.64, 1) infinite;\n}\n.WorkspaceBrowser_skeletonBar {\n  width: 65%;\n  height: 16px;\n  border-radius: var(--dsw-radius-xs);\n}\n.WorkspaceBrowser_skeletonBarWide {\n  width: 90%;\n  height: 13px;\n}\n@keyframes WorkspaceBrowser_search-skeleton {\n  0% {\n    opacity: 1;\n  }\n  40% {\n    opacity: 0.6;\n  }\n  80%, 100% {\n    opacity: 1;\n  }\n}\n.WorkspaceBrowser_groupSection {\n  position: relative;\n}\n.WorkspaceBrowser_groupSection + .WorkspaceBrowser_groupSection {\n  margin-top: var(--dsh-sidebar-group-gap, 4px);\n}\n.WorkspaceBrowser_listTopDropIndicator,\n.WorkspaceBrowser_workspaceDropBefore::before,\n.WorkspaceBrowser_workspaceDropAfter::after {\n  content: \"\";\n  position: absolute;\n  z-index: 1;\n  left: 0;\n  right: 0;\n  height: 12px;\n  background:\n    linear-gradient(\n      55deg,\n      transparent calc(50% - 1px),\n      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),\n      transparent calc(50% + 1px)) 0 0 / 5px 7px no-repeat,\n    linear-gradient(\n      125deg,\n      transparent calc(50% - 1px),\n      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),\n      transparent calc(50% + 1px)) 0 5px / 5px 7px no-repeat,\n    linear-gradient(var(--dsw-alias-state-business-primary) 0 0) 4px 5px / calc(100% - 4px) 2px no-repeat;\n  pointer-events: none;\n}\n.WorkspaceBrowser_listTopDropIndicator {\n  top: -8px;\n}\n.WorkspaceBrowser_listTopDropActive > .WorkspaceBrowser_workspaceDropBefore:first-child::before {\n  display: none;\n}\n.WorkspaceBrowser_workspaceDropBefore::before {\n  top: -8px;\n}\n.WorkspaceBrowser_workspaceDropAfter::after {\n  bottom: -8px;\n}\n.WorkspaceBrowser_sessionOverflowButton {\n  width: 100%;\n  height: var(--dsh-sidebar-row-height, 28px);\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  padding: 0 var(--dsh-sidebar-row-padding) 0 calc(var(--dsh-sidebar-row-padding) + 16px + var(--dsh-sidebar-label-gap) + var(--dsh-workspace-indent, 0px));\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font-size: var(--dsh-sidebar-meta-size, 12px);\n  color: var(--dsw-alias-label-tertiary);\n}\n.WorkspaceBrowser_groupSection > .WorkspaceBrowser_sessionOverflowButton {\n  margin-top: 0;\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_sessionOverflowButton:hover {\n    background: transparent;\n    color: var(--dsw-alias-label-secondary);\n  }\n}\n.WorkspaceBrowser_empty {\n  padding: 16px 12px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 13px;\n}\n.WorkspaceBrowser_emptyState {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 8px;\n  margin-top: 80px;\n  padding: 0 12px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 13px;\n  line-height: 20px;\n}\n.WorkspaceBrowser_emptyState > svg {\n  margin-bottom: 4px;\n  color: var(--dsw-alias-label-caption);\n}\n.WorkspaceBrowser_emptyAction {\n  padding: 0;\n  border: none;\n  background: none;\n  cursor: pointer;\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--dsw-alias-link);\n}\n.WorkspaceBrowser_renameInput {\n  box-sizing: border-box;\n  width: 100%;\n  height: 44px;\n  padding: 7px 14px;\n  border: 0.5px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-lg);\n  outline: none;\n  background: transparent;\n  font-size: 14px;\n  font-weight: 400;\n  line-height: 22px;\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_renameInput:disabled {\n  color: var(--dsw-alias-label-dimmed);\n}\n.WorkspaceBrowser_renameError {\n  margin-top: 8px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-state-error-primary);\n}\n.WorkspaceBrowser_deleteAction:not(:disabled) {\n  color: var(--dsw-alias-state-error-primary);\n}\n.WorkspaceBrowser_deleteStatus {\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-secondary);\n}\n.WorkspaceBrowser_archiveActivity {\n  margin: 0 0 8px;\n  padding-left: 18px;\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_archiveActivity li {\n  overflow-wrap: anywhere;\n}\n@media (pointer: coarse) {\n  .WorkspaceBrowser_searchInput,\n  .WorkspaceBrowser_renameInput {\n    font-size: 16px;\n  }\n}\n@media (prefers-reduced-motion: reduce) {\n  .WorkspaceBrowser_wide {\n    animation: none;\n  }\n  .WorkspaceBrowser_skeletonDot,\n  .WorkspaceBrowser_skeletonBar {\n    animation: none;\n  }\n  .WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_sectionHeader.WorkspaceBrowser_searchSpacingMotion,\n  .WorkspaceBrowser_search,\n  .WorkspaceBrowser_sectionLabel,\n  .WorkspaceBrowser_searchSlot,\n  .WorkspaceBrowser_searchInput,\n  .WorkspaceBrowser_headerActions {\n    transition: none;\n  }\n}\n\n/* src/browser/rows/Rows.module.css */\n.Rows_projectRow,\n.Rows_sessionRow {\n  display: flex;\n  align-items: center;\n  gap: var(--dsh-sidebar-label-gap);\n  border-radius: var(--dsw-radius-md);\n  border-inline: var(--dsh-sidebar-paint-inset) solid transparent;\n  background-clip: padding-box;\n  box-sizing: border-box;\n  padding: 0 8px;\n  padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px));\n  cursor: pointer;\n  -webkit-user-select: none;\n  user-select: none;\n  color: var(--dsw-alias-label-primary);\n}\n@media (hover: hover) {\n  .Rows_projectRow:hover {\n    background-color: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.Rows_sessionRow.Rows_selected {\n  background-color: var(--dsw-alias-interactive-bg-hover);\n}\n.Rows_dragPreview {\n  background: var(--dsw-specific-sidebar-fill);\n}\n.Rows_searchResultRow {\n  display: flex;\n  flex-direction: column;\n  align-items: stretch;\n  width: 100%;\n  min-height: 48px;\n  box-sizing: border-box;\n  border: none;\n  border-radius: var(--dsw-radius-lg);\n  padding: 4px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));\n  border-inline: var(--dsh-sidebar-paint-inset) solid transparent;\n  background: transparent;\n  background-clip: padding-box;\n  cursor: pointer;\n  text-align: left;\n  color: var(--dsw-alias-label-primary);\n}\n@media (hover: hover) {\n  .Rows_searchResultRow:hover {\n    background-color: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.Rows_searchResultRow.Rows_selected {\n  background-color: var(--dsw-alias-interactive-bg-hover);\n}\n.Rows_searchResultHeading {\n  display: flex;\n  align-items: center;\n  min-width: 0;\n}\n.Rows_searchResultTitle {\n  flex: 0 1 auto;\n  min-width: 0;\n  margin: 0 var(--dsh-sidebar-label-gap);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-title-size, 14px);\n  line-height: var(--dsh-sidebar-title-line, 20px);\n}\n.Rows_searchResultMeta {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  min-width: 0;\n  margin-left: calc(16px + var(--dsh-sidebar-label-gap));\n}\n.Rows_searchResultWorkspace,\n.Rows_searchResultSnippet {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-meta-size, 12px);\n  line-height: 17px;\n}\n.Rows_searchResultWorkspace {\n  flex: none;\n  max-width: 40%;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_searchResultWorkspace:only-child {\n  max-width: 100%;\n}\n.Rows_searchResultSnippet {\n  flex: 1;\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n}\n.Rows_projectRow {\n  height: var(--dsh-sidebar-row-height, 28px);\n  align-items: center;\n  box-sizing: border-box;\n}\n.Rows_projectRow .Rows_rowActions {\n  height: 20px;\n}\n.Rows_sessionRow {\n  height: var(--dsh-sidebar-row-height, 28px);\n  gap: 0;\n}\n.Rows_sessionRow .Rows_title {\n  margin: 0 6px 0 var(--dsh-sidebar-label-gap);\n}\n.Rows_slot {\n  flex: none;\n  width: 16px;\n  height: 20px;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_visuallyHidden {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  overflow: hidden;\n  clip: rect(0 0 0 0);\n  white-space: nowrap;\n}\n.Rows_folderActive {\n  color: var(--dsw-alias-state-business-primary);\n}\n.Rows_folderCustom {\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_sessionRow.Rows_tagged {\n  position: relative;\n}\n.Rows_tagTab {\n  position: absolute;\n  inset-block-start: 50%;\n  inset-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px) - 7px);\n  width: 3px;\n  height: 14px;\n  border-radius: 2px;\n  transform: translateY(-50%);\n  pointer-events: none;\n}\n.Rows_bucketDot {\n  flex: none;\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n}\n.Rows_projectRow .Rows_chevron {\n  display: none;\n}\n@media (hover: hover) {\n  .Rows_projectRow:hover .Rows_chevron {\n    display: inline-flex;\n  }\n  .Rows_projectRow:hover .Rows_folder {\n    display: none;\n  }\n}\n.Rows_arrow {\n  transition: transform 150ms var(--ds-ease-in-out);\n}\n.Rows_arrowOpen {\n  transform: rotate(90deg);\n}\n.Rows_projectText {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n.Rows_title {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-title-size, 14px);\n  line-height: var(--dsh-sidebar-title-line, 20px);\n}\n.Rows_renameInput {\n  min-width: 0;\n  font-size: var(--dsh-sidebar-title-size, 14px);\n  line-height: var(--dsh-sidebar-title-line, 20px);\n  padding: 0 2px;\n  border: 0.5px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-button-elevated-fill);\n  color: inherit;\n  outline: none;\n}\n.Rows_sessionRow .Rows_title {\n  flex: 1;\n}\n.Rows_sessionRow .Rows_title[data-scrolled] {\n  mask-image:\n    linear-gradient(\n      to right,\n      transparent,\n      #000 12px);\n}\n.Rows_sessionRow .Rows_title[data-clipped] {\n  mask-image:\n    linear-gradient(\n      to left,\n      transparent,\n      #000 12px);\n}\n.Rows_sessionRow .Rows_title[data-scrolled][data-clipped] {\n  mask-image:\n    linear-gradient(\n      to right,\n      transparent,\n      #000 12px,\n      #000 calc(100% - 12px),\n      transparent);\n}\n.Rows_meta {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-meta-size, 12px);\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_workspaceChip {\n  flex: none;\n  max-width: 72px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-time-size, 10px);\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_time {\n  flex: none;\n  font-size: var(--dsh-sidebar-time-size, 10px);\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary);\n  margin-inline-end: -1px;\n}\n.Rows_pinIndicator {\n  display: inline-flex;\n  flex: none;\n  width: 16px;\n  height: 20px;\n  align-items: center;\n  justify-content: center;\n  margin-left: 6px;\n  color: var(--dsw-alias-label-caption);\n}\n.Rows_sessionRow.Rows_archived .Rows_title,\n.Rows_searchResultRow.Rows_archived .Rows_searchResultTitle,\n.Rows_searchResultRow.Rows_archived .Rows_searchResultWorkspace,\n.Rows_searchResultRow.Rows_archived .Rows_searchResultSnippet {\n  color: var(--dsw-alias-label-caption);\n}\n.Rows_dot {\n  flex: none;\n}\n.Rows_rowActions {\n  flex: none;\n  display: none;\n  align-items: center;\n  gap: 13px;\n}\n@media (hover: hover) {\n  .Rows_projectRow:hover .Rows_rowActions,\n  .Rows_searchResultRow:hover .Rows_rowActions {\n    display: inline-flex;\n  }\n}\n.Rows_projectRow.Rows_menuOpen .Rows_rowActions {\n  display: inline-flex;\n}\n.Rows_rowQuickActions {\n  display: contents;\n}\n.Rows_searchResultHeading .Rows_rowActions {\n  margin-left: auto;\n}\n.Rows_rowResting {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_rowResting .Rows_pinIndicator {\n  margin-left: 0;\n}\n@media (hover: hover) {\n  .Rows_sessionRow:hover {\n    background-color: var(--dsw-alias-interactive-bg-hover);\n  }\n  .Rows_sessionRow:hover .Rows_rowActions,\n  .Rows_sessionRow.Rows_menuOpen .Rows_rowActions,\n  html[data-input-modality=keyboard] .Rows_sessionRow:focus-within .Rows_rowActions {\n    display: inline-flex;\n  }\n  .Rows_sessionRow:hover .Rows_rowResting,\n  .Rows_sessionRow.Rows_menuOpen .Rows_rowResting,\n  html[data-input-modality=keyboard] .Rows_sessionRow:focus-within .Rows_rowResting {\n    display: none;\n  }\n  .Rows_sessionRow:hover .Rows_title,\n  .Rows_sessionRow.Rows_menuOpen .Rows_title {\n    text-overflow: clip;\n  }\n}\n@media (hover: none) {\n  .Rows_projectRow .Rows_rowActions,\n  .Rows_searchResultRow .Rows_rowActions,\n  .Rows_sessionRow .Rows_rowActions {\n    display: inline-flex;\n  }\n  .Rows_sessionRow .Rows_timestamp,\n  .Rows_sessionRow:has(.Rows_pinnedAction) .Rows_pinIndicator,\n  .Rows_sessionRow .Rows_rowQuickActions > [data-slot] > :not(.Rows_pinnedAction),\n  .Rows_projectRow[aria-expanded=false] .Rows_rowActions {\n    display: none;\n  }\n  .Rows_sessionRow .Rows_pinnedAction {\n    order: -1;\n  }\n}\n.Rows_projectRow.Rows_menuOpen,\n.Rows_sessionRow.Rows_menuOpen {\n  background-color: var(--dsw-alias-interactive-bg-hover);\n}\n.Rows_sessionRow.Rows_dropBefore,\n.Rows_sessionRow.Rows_dropAfter {\n  position: relative;\n}\n.Rows_sessionRow.Rows_dropBefore::before,\n.Rows_sessionRow.Rows_dropAfter::after {\n  content: \"\";\n  position: absolute;\n  z-index: 1;\n  left: calc(-1 * var(--dsh-sidebar-paint-inset));\n  right: calc(4px - var(--dsh-sidebar-paint-inset));\n  height: 12px;\n  background:\n    linear-gradient(\n      55deg,\n      transparent calc(50% - 1px),\n      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),\n      transparent calc(50% + 1px)) 0 0 / 5px 7px no-repeat,\n    linear-gradient(\n      125deg,\n      transparent calc(50% - 1px),\n      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),\n      transparent calc(50% + 1px)) 0 5px / 5px 7px no-repeat,\n    linear-gradient(var(--dsw-alias-state-business-primary) 0 0) 4px 5px / calc(100% - 4px) 2px no-repeat;\n  pointer-events: none;\n}\n.Rows_sessionRow.Rows_dropBefore::before {\n  top: -7px;\n}\n.Rows_sessionRow.Rows_dropAfter::after {\n  bottom: -7px;\n}\n.Rows_hoverContent {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n}\n.Rows_hoverTitle {\n  font-size: 14px;\n  line-height: 20px;\n  color: var(--dsw-alias-hovercard-label-primary);\n  overflow-wrap: break-word;\n}\n.Rows_hoverPath {\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-hovercard-label-secondary);\n  word-break: break-all;\n}\n.Rows_hoverTag {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-hovercard-label-secondary);\n}\n.Rows_hoverTagDot {\n  flex: none;\n  width: 8px;\n  height: 8px;\n  border-radius: 2px;\n}\n.Rows_hoverTime {\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-hovercard-label-secondary);\n}\n.Rows_hoverStatus {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  font-size: 12px;\n  line-height: 20px;\n  color: var(--dsw-alias-hovercard-label-tertiary);\n}\n.Rows_hoverArchived svg {\n  flex-shrink: 0;\n  margin: 0 -4px;\n}\n.Rows_iconButton {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 24px;\n  height: 24px;\n  margin: -4px;\n  border: none;\n  border-radius: var(--dsw-radius-xs);\n  padding: 0;\n  background: transparent;\n  cursor: pointer;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_iconButton:focus-visible {\n  outline-offset: -2px;\n}\n@media (hover: hover) {\n  .Rows_iconButton:hover {\n    color: var(--dsw-alias-label-primary);\n  }\n}\n.Rows_chevron {\n  color: var(--dsw-alias-label-caption);\n}\n.Rows_bucketRow .Rows_chevron {\n  display: inline-flex;\n}\n.Rows_bucketRow .Rows_title {\n  color: var(--dsw-alias-label-secondary);\n}\n@media (prefers-reduced-motion: reduce) {\n  .Rows_arrow {\n    animation: none;\n    transition: none;\n  }\n}\n\n/* src/browser/WorkspacePicker.module.css */\n.WorkspacePicker_modalAction {\n  min-width: 72px;\n}\n.WorkspacePicker_modalError,\n.WorkspacePicker_menuStatus {\n  margin-top: 8px;\n  font-size: 12px;\n  line-height: 18px;\n}\n.WorkspacePicker_modalError {\n  color: var(--dsw-alias-state-error-primary);\n}\n.WorkspacePicker_menuStatus,\n.WorkspacePicker_pathSuffix {\n  color: var(--dsw-alias-label-secondary);\n}\n.WorkspacePicker_disambiguated {\n  display: flex;\n  gap: 4px;\n  min-width: 0;\n}\n.WorkspacePicker_title,\n.WorkspacePicker_pathSuffix {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n.WorkspacePicker_pathSuffix {\n  flex: none;\n  max-width: 75%;\n}\n"
+  el.textContent = "/* src/browser/rows/AppearanceDialogs.module.css */\n.AppearanceDialogs_panel {\n  position: fixed;\n  z-index: 1200;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  width: 272px;\n  padding: 6px;\n  border-radius: var(--dsw-radius-md);\n  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2));\n  backdrop-filter: var(--dsw-menu-backdrop-filter, blur(20px));\n  box-shadow: var(--dsw-elevation-prominent);\n  color: var(--dsw-alias-label-primary);\n  outline: none;\n}\n.AppearanceDialogs_head {\n  display: flex;\n  align-items: baseline;\n  gap: 6px;\n  min-width: 0;\n  padding: 2px 4px 0;\n}\n.AppearanceDialogs_headTitle {\n  flex: none;\n  color: var(--dsw-alias-label-primary);\n  font-size: 12px;\n  font-weight: 600;\n  line-height: 16px;\n}\n.AppearanceDialogs_headScope {\n  min-width: 0;\n  overflow: hidden;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 11px;\n  line-height: 16px;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.AppearanceDialogs_toolbar {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.AppearanceDialogs_tabs {\n  display: flex;\n  flex: none;\n  gap: 2px;\n  padding: 2px;\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n.AppearanceDialogs_tab {\n  height: 22px;\n  padding: 0 8px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font: inherit;\n  font-size: 11px;\n  line-height: 16px;\n  cursor: pointer;\n}\n.AppearanceDialogs_tabOn {\n  background: var(--dsw-alias-bg-layer-1);\n  box-shadow: var(--dsw-elevation-soft);\n  color: var(--dsw-alias-label-primary);\n}\n.AppearanceDialogs_search {\n  flex: 1;\n  min-width: 0;\n  height: 24px;\n  padding: 0 6px;\n  border: 0.5px solid var(--dsw-alias-border-l2);\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 11px;\n}\n.AppearanceDialogs_scroll {\n  max-height: 224px;\n  margin: 0 -4px;\n  padding: 0 4px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.AppearanceDialogs_groupLabel {\n  margin: 6px 2px 3px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 10px;\n  font-weight: 500;\n  line-height: 14px;\n}\n.AppearanceDialogs_groupLabel:first-child {\n  margin-top: 0;\n}\n.AppearanceDialogs_grid {\n  display: grid;\n  grid-template-columns: repeat(7, 1fr);\n  gap: 2px;\n}\n.AppearanceDialogs_cell {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  height: 30px;\n  min-width: 0;\n  padding: 0;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 16px;\n  line-height: 1;\n  cursor: pointer;\n}\n.AppearanceDialogs_cellOn {\n  background: var(--dsw-alias-interactive-bg-hover);\n  box-shadow: inset 0 0 0 1px var(--dsw-alias-state-business-primary);\n  color: var(--dsw-alias-label-primary);\n}\n.AppearanceDialogs_empty {\n  padding: 16px 8px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 11px;\n  text-align: center;\n}\n.AppearanceDialogs_footer {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding-top: 6px;\n  border-top: 0.5px solid var(--dsw-alias-border-l1);\n}\n.AppearanceDialogs_textButton {\n  height: 24px;\n  padding: 0 6px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font: inherit;\n  font-size: 11px;\n  cursor: pointer;\n}\n.AppearanceDialogs_currentGlyph {\n  display: inline-flex;\n  align-items: center;\n  margin-inline-start: auto;\n  color: var(--dsw-alias-label-tertiary);\n}\n.AppearanceDialogs_primaryButton {\n  height: 24px;\n  padding: 0 12px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-label-primary);\n  color: var(--dsw-alias-bg-base);\n  font: inherit;\n  font-size: 11px;\n  font-weight: 600;\n  cursor: pointer;\n}\n.AppearanceDialogs_swatches {\n  display: grid;\n  grid-template-columns: repeat(5, 1fr);\n  gap: 6px;\n  padding: 2px 0;\n}\n.AppearanceDialogs_swatchButton {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  height: 34px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  cursor: pointer;\n}\n.AppearanceDialogs_swatch {\n  width: 20px;\n  height: 20px;\n  border-radius: 50%;\n}\n.AppearanceDialogs_swatchOn {\n  background: var(--dsw-alias-interactive-bg-hover);\n  box-shadow: inset 0 0 0 1.5px var(--dsw-alias-label-primary);\n}\n.AppearanceDialogs_tagRows {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  max-height: 148px;\n  margin: 0 -2px;\n  padding: 0 2px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n.AppearanceDialogs_tagRow {\n  display: flex;\n  align-items: center;\n  gap: 1px;\n  border-radius: var(--dsw-radius-sm);\n}\n.AppearanceDialogs_tagRowOn {\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n.AppearanceDialogs_tagRowEditing {\n  background: var(--dsw-alias-interactive-bg-hover);\n  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l4);\n}\n.AppearanceDialogs_tagRowMain {\n  flex: 1;\n  min-width: 0;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 26px;\n  padding: 0 6px;\n  border: 0;\n  border-radius: inherit;\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font: inherit;\n  font-size: 11px;\n  line-height: 16px;\n  text-align: start;\n  cursor: pointer;\n}\n.AppearanceDialogs_tagRowOn .AppearanceDialogs_tagRowMain {\n  color: var(--dsw-alias-label-primary);\n}\n.AppearanceDialogs_tagRowDot {\n  flex: none;\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n}\n.AppearanceDialogs_tagRowLabel {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.AppearanceDialogs_tagRowAction {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary);\n  cursor: pointer;\n}\n.AppearanceDialogs_tagRowNew {\n  align-self: flex-start;\n  display: inline-flex;\n  align-items: center;\n  height: 24px;\n  padding: 0 6px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary);\n  font: inherit;\n  font-size: 11px;\n  cursor: pointer;\n}\n.AppearanceDialogs_editorLabel {\n  padding-top: 2px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 10px;\n  line-height: 14px;\n}\n.AppearanceDialogs_dangerPrimary {\n  background: var(--dsw-alias-state-error-primary);\n  color: #fff;\n}\n.AppearanceDialogs_nameRow {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n.AppearanceDialogs_nameLabel {\n  flex: none;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 11px;\n  line-height: 16px;\n}\n.AppearanceDialogs_nameInput {\n  flex: 1;\n  min-width: 0;\n  height: 26px;\n  padding: 0 8px;\n  border: 0.5px solid var(--dsw-alias-border-l2);\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 12px;\n}\n.AppearanceDialogs_nameInput::placeholder {\n  color: var(--dsw-alias-label-tertiary);\n}\n@media (hover: hover) {\n  .AppearanceDialogs_tab:hover,\n  .AppearanceDialogs_textButton:hover,\n  .AppearanceDialogs_tagRowMain:hover,\n  .AppearanceDialogs_tagRowNew:hover {\n    color: var(--dsw-alias-label-primary);\n  }\n  .AppearanceDialogs_tagRowAction:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n    color: var(--dsw-alias-label-primary);\n  }\n  .AppearanceDialogs_tagRowDanger:hover {\n    color: var(--dsw-alias-state-error-primary);\n  }\n  .AppearanceDialogs_cell:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n    color: var(--dsw-alias-label-primary);\n  }\n  .AppearanceDialogs_swatchButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.AppearanceDialogs_tab:focus-visible,\n.AppearanceDialogs_cell:focus-visible,\n.AppearanceDialogs_swatchButton:focus-visible,\n.AppearanceDialogs_tagRowMain:focus-visible,\n.AppearanceDialogs_tagRowAction:focus-visible,\n.AppearanceDialogs_tagRowNew:focus-visible,\n.AppearanceDialogs_nameInput:focus-visible,\n.AppearanceDialogs_textButton:focus-visible,\n.AppearanceDialogs_primaryButton:focus-visible,\n.AppearanceDialogs_search:focus-visible {\n  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));\n  outline-offset: -2px;\n}\n\n/* src/browser/rows/WorkspaceBrowser.module.css */\n.WorkspaceBrowser_root {\n  --workspace-toolbar-height: 36px;\n  --workspace-toolbar-gap: 0px;\n  position: relative;\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) {\n  flex: none;\n  max-height: 100cqh;\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail):has(.WorkspaceBrowser_searchExpanded) {\n  height: 100cqh;\n}\n.WorkspaceBrowser_iconButton {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  padding: 0;\n  background: transparent;\n  cursor: pointer;\n  color: var(--dsw-alias-label-secondary);\n}\n.WorkspaceBrowser_iconButton:focus-visible,\n.WorkspaceBrowser_searchButton:focus-visible,\n.WorkspaceBrowser_clearButton:focus-visible {\n  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));\n  outline-offset: -2px;\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_iconButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.WorkspaceBrowser_viewOptionsMenu {\n  min-width: 200px;\n}\n.WorkspaceBrowser_textScaleRow {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-height: 30px;\n  padding: 4px 8px;\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_textScaleLabel {\n  flex: none;\n}\n.WorkspaceBrowser_textScaleTrack {\n  display: flex;\n  flex: none;\n  gap: 2px;\n  margin-inline-start: auto;\n  padding: 2px;\n  border-radius: var(--dsw-radius-md);\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n.WorkspaceBrowser_textScaleOption {\n  height: 22px;\n  padding: 0 8px;\n  border: 0;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  color: var(--dsw-alias-label-secondary);\n  font: inherit;\n  font-size: 12px;\n  line-height: 18px;\n  white-space: nowrap;\n  cursor: pointer;\n  transition: color 120ms ease;\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_textScaleOption:hover {\n    color: var(--dsw-alias-label-primary);\n  }\n}\n.WorkspaceBrowser_textScaleOptionOn {\n  background: var(--dsw-alias-bg-layer-1);\n  box-shadow: var(--dsw-elevation-soft);\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_textScaleOption:focus-visible {\n  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));\n  outline-offset: -2px;\n}\n.WorkspaceBrowser_sectionHeader {\n  flex: none;\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 4px;\n  height: var(--workspace-toolbar-height);\n  padding-left: var(--dsh-sidebar-row-padding);\n  margin-bottom: var(--workspace-toolbar-gap);\n  box-sizing: border-box;\n  border-radius: var(--dsw-radius-md);\n  overflow: hidden;\n  color: var(--dsw-alias-label-tertiary);\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_sectionHeader.WorkspaceBrowser_searchSpacingMotion {\n  transition:\n    margin-right 180ms var(--ds-ease-in-out),\n    padding-inline 180ms var(--ds-ease-in-out),\n    gap 180ms var(--ds-ease-in-out);\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_sectionHeader:not(:has(.WorkspaceBrowser_searchExpanded)) {\n  margin-right: -4px;\n  padding-right: 1px;\n}\n.WorkspaceBrowser_sectionLabel {\n  position: relative;\n  left: -1px;\n  flex: none;\n  max-width: 45%;\n  min-width: 0;\n  overflow: hidden;\n  white-space: nowrap;\n  line-height: 20px;\n  opacity: 1;\n  visibility: visible;\n  transition:\n    max-width 180ms var(--ds-ease-in-out),\n    margin-right 180ms var(--ds-ease-in-out),\n    opacity 120ms var(--ds-ease-in-out),\n    transform 180ms var(--ds-ease-in-out),\n    visibility 0s linear;\n}\n.WorkspaceBrowser_sectionLabelHidden {\n  max-width: 0;\n  margin-right: -4px;\n  opacity: 0;\n  transform: translateX(-4px);\n  visibility: hidden;\n  transition-delay:\n    0s,\n    0s,\n    0s,\n    0s,\n    180ms;\n}\n.WorkspaceBrowser_searchSlot {\n  flex: 1;\n  max-width: 28px;\n  min-width: 0;\n  display: flex;\n  align-items: center;\n  margin-left: auto;\n  padding-left: 0;\n  box-sizing: border-box;\n  transition: max-width 180ms var(--ds-ease-in-out), padding-left 180ms var(--ds-ease-in-out);\n}\n.WorkspaceBrowser_searchSlotExpanded {\n  max-width: 100%;\n  padding-left: 0;\n}\n.WorkspaceBrowser_headerActions {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 4px;\n  max-width: 60px;\n  opacity: 1;\n  overflow: hidden;\n  visibility: visible;\n  transition:\n    max-width 180ms var(--ds-ease-in-out),\n    opacity 120ms var(--ds-ease-in-out),\n    transform 180ms var(--ds-ease-in-out),\n    visibility 0s linear;\n}\n.WorkspaceBrowser_headerActionsHidden {\n  max-width: 0;\n  opacity: 0;\n  transform: translateX(4px);\n  visibility: hidden;\n  pointer-events: none;\n  transition-delay:\n    0s,\n    0s,\n    0s,\n    180ms;\n}\n.WorkspaceBrowser_search {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 0;\n  width: 100%;\n  height: 28px;\n  margin: 0;\n  padding: 0;\n  box-sizing: border-box;\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  background: transparent;\n  cursor: text;\n  color: var(--dsw-alias-label-secondary);\n  overflow: hidden;\n  transition:\n    width 180ms var(--ds-ease-in-out),\n    padding 180ms var(--ds-ease-in-out),\n    border-color 180ms var(--ds-ease-in-out),\n    background-color 180ms var(--ds-ease-in-out);\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_sectionHeader:has(.WorkspaceBrowser_searchExpanded) {\n  margin-right: 0;\n  padding-inline: calc(var(--dsh-sidebar-paint-inset) + 1px);\n  gap: 0;\n}\n.WorkspaceBrowser_sectionHeader:has(.WorkspaceBrowser_searchExpanded) .WorkspaceBrowser_sectionLabelHidden {\n  margin-right: 0;\n}\n.WorkspaceBrowser_searchExpanded {\n  width: 100%;\n  height: 32px;\n  margin-inline: 0;\n  padding: 0 4px 0 0;\n  border: 0.5px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md);\n  background: transparent;\n  color: var(--dsw-alias-label-caption);\n}\n.WorkspaceBrowser_searchButton {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  padding: 0;\n  background: transparent;\n  cursor: pointer;\n  color: inherit;\n}\n.WorkspaceBrowser_searchExpanded .WorkspaceBrowser_searchButton {\n  width: 28px;\n  height: 32px;\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_searchButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n  .WorkspaceBrowser_searchExpanded .WorkspaceBrowser_searchButton:hover {\n    background: transparent;\n  }\n}\n.WorkspaceBrowser_searchInput {\n  flex: 1;\n  width: 0;\n  min-width: 0;\n  border: none;\n  outline: none;\n  background: transparent;\n  opacity: 0;\n  pointer-events: none;\n  font-size: 13px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-primary);\n  transition: opacity 120ms var(--ds-ease-in-out);\n}\n.WorkspaceBrowser_searchExpanded .WorkspaceBrowser_searchInput {\n  margin-left: -2px;\n  opacity: 1;\n  pointer-events: auto;\n}\n.WorkspaceBrowser_searchInput::placeholder {\n  color: var(--dsw-alias-label-tertiary);\n}\n.WorkspaceBrowser_clearButton {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 24px;\n  height: 24px;\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  padding: 0;\n  background: transparent;\n  cursor: pointer;\n  color: var(--dsw-alias-label-secondary);\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_clearButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_sectionHeader {\n  gap: 0;\n  padding-left: 0;\n  margin-bottom: 12px;\n  justify-content: flex-start;\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_headerActions {\n  max-width: none;\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_iconButton {\n  width: 36px;\n  height: 36px;\n  border-radius: var(--dsw-radius-md);\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_search {\n  width: 36px;\n  height: 36px;\n  padding: 0;\n  margin: 0 0 12px;\n  gap: 0;\n  border-radius: var(--dsw-radius-md);\n  border-color: transparent;\n  background: transparent;\n}\n.WorkspaceBrowser_rail .WorkspaceBrowser_searchButton {\n  width: 36px;\n  height: 36px;\n  border-radius: var(--dsw-radius-md);\n  color: var(--dsw-alias-label-primary);\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_rail .WorkspaceBrowser_searchButton:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.WorkspaceBrowser_statusTabs {\n  flex: none;\n  display: flex;\n  align-items: center;\n  gap: 2px;\n  height: 28px;\n  padding-inline: var(--dsh-sidebar-row-padding);\n  margin-bottom: 2px;\n  overflow-x: auto;\n  scrollbar-width: none;\n}\n.WorkspaceBrowser_statusTabs::-webkit-scrollbar {\n  display: none;\n}\n.WorkspaceBrowser_statusTab {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  height: 22px;\n  padding-inline: 8px;\n  border: none;\n  border-radius: var(--dsw-radius-md);\n  background: transparent;\n  color: var(--dsw-alias-label-tertiary);\n  font: inherit;\n  font-size: 12px;\n  line-height: 22px;\n  cursor: pointer;\n}\n.WorkspaceBrowser_statusTab:focus-visible {\n  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));\n  outline-offset: -1px;\n}\n.WorkspaceBrowser_statusTabActive,\n.WorkspaceBrowser_statusTabActive:focus-visible {\n  background: var(--dsw-alias-interactive-bg-hover);\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_statusTabCount {\n  font-variant-numeric: tabular-nums;\n  color: var(--dsw-alias-label-caption);\n}\n.WorkspaceBrowser_statusTabActive .WorkspaceBrowser_statusTabCount {\n  color: var(--dsw-alias-label-secondary);\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_statusTab:hover {\n    background: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.WorkspaceBrowser_listArea {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  overflow: visible;\n}\n.WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_listArea {\n  display: block;\n  margin-left: -4px;\n  margin-right: calc(2px - var(--dsh-sidebar-inline-padding));\n  padding-left: 4px;\n  padding-right: calc(var(--dsh-sidebar-inline-padding) - var(--dsh-scrollbar-width) - 2px);\n  overflow-x: hidden;\n  overflow-y: auto;\n  scrollbar-gutter: stable;\n}\n@container scroll-state(scrollable: bottom) {\n  .WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_listArea {\n    overflow-y: hidden;\n  }\n}\n.WorkspaceBrowser_treeBody {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n}\n.WorkspaceBrowser_wide {\n  animation: WorkspaceBrowser_wide-in 200ms var(--ds-ease-in-out);\n}\n@keyframes WorkspaceBrowser_wide-in {\n  from {\n    opacity: 0;\n  }\n}\n.WorkspaceBrowser_list {\n  flex: 1;\n  min-height: 0;\n  overflow: visible;\n  padding-bottom: 16px;\n}\n.WorkspaceBrowser_flatList > * + *,\n.WorkspaceBrowser_searchTree > [role=treeitem] + [role=treeitem],\n.WorkspaceBrowser_groupSection > * + * {\n  margin-top: var(--dsh-sidebar-row-gap, 2px);\n}\n.WorkspaceBrowser_sessionBlock > * + * {\n  margin-top: var(--dsh-sidebar-row-gap, 2px);\n}\n.WorkspaceBrowser_sessionBlock > .WorkspaceBrowser_sessionOverflowButton {\n  margin-top: 0;\n}\n.WorkspaceBrowser_searchStatus {\n  padding: 10px 12px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-tertiary);\n}\n.WorkspaceBrowser_skeletonRow {\n  display: flex;\n  align-items: flex-start;\n  gap: var(--dsh-sidebar-label-gap);\n  box-sizing: border-box;\n  min-height: 48px;\n  padding: 6px var(--dsh-sidebar-row-padding) 7px;\n}\n.WorkspaceBrowser_skeletonDot {\n  flex: none;\n  width: 16px;\n  height: 16px;\n  border-radius: 50%;\n  corner-shape: round;\n}\n.WorkspaceBrowser_skeletonBars {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n}\n.WorkspaceBrowser_skeletonDot,\n.WorkspaceBrowser_skeletonBar {\n  background: var(--dsw-alias-bg-skeleton);\n  animation: WorkspaceBrowser_search-skeleton 2s cubic-bezier(0.36, 0, 0.64, 1) infinite;\n}\n.WorkspaceBrowser_skeletonBar {\n  width: 65%;\n  height: 16px;\n  border-radius: var(--dsw-radius-xs);\n}\n.WorkspaceBrowser_skeletonBarWide {\n  width: 90%;\n  height: 13px;\n}\n@keyframes WorkspaceBrowser_search-skeleton {\n  0% {\n    opacity: 1;\n  }\n  40% {\n    opacity: 0.6;\n  }\n  80%, 100% {\n    opacity: 1;\n  }\n}\n.WorkspaceBrowser_groupSection {\n  position: relative;\n}\n.WorkspaceBrowser_groupSection + .WorkspaceBrowser_groupSection {\n  margin-top: var(--dsh-sidebar-group-gap, 4px);\n}\n.WorkspaceBrowser_listTopDropIndicator,\n.WorkspaceBrowser_workspaceDropBefore::before,\n.WorkspaceBrowser_workspaceDropAfter::after {\n  content: \"\";\n  position: absolute;\n  z-index: 1;\n  left: 0;\n  right: 0;\n  height: 12px;\n  background:\n    linear-gradient(\n      55deg,\n      transparent calc(50% - 1px),\n      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),\n      transparent calc(50% + 1px)) 0 0 / 5px 7px no-repeat,\n    linear-gradient(\n      125deg,\n      transparent calc(50% - 1px),\n      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),\n      transparent calc(50% + 1px)) 0 5px / 5px 7px no-repeat,\n    linear-gradient(var(--dsw-alias-state-business-primary) 0 0) 4px 5px / calc(100% - 4px) 2px no-repeat;\n  pointer-events: none;\n}\n.WorkspaceBrowser_listTopDropIndicator {\n  top: -8px;\n}\n.WorkspaceBrowser_listTopDropActive > .WorkspaceBrowser_workspaceDropBefore:first-child::before {\n  display: none;\n}\n.WorkspaceBrowser_workspaceDropBefore::before {\n  top: -8px;\n}\n.WorkspaceBrowser_workspaceDropAfter::after {\n  bottom: -8px;\n}\n.WorkspaceBrowser_sessionOverflowButton {\n  width: 100%;\n  height: var(--dsh-sidebar-row-height, 28px);\n  border: none;\n  border-radius: var(--dsw-radius-sm);\n  padding: 0 var(--dsh-sidebar-row-padding) 0 calc(var(--dsh-sidebar-row-padding) + 16px + var(--dsh-sidebar-label-gap) + var(--dsh-workspace-indent, 0px));\n  background: transparent;\n  cursor: pointer;\n  text-align: left;\n  font-size: var(--dsh-sidebar-meta-size, 12px);\n  color: var(--dsw-alias-label-tertiary);\n}\n@media (hover: hover) {\n  .WorkspaceBrowser_sessionOverflowButton:hover {\n    background: transparent;\n    color: var(--dsw-alias-label-secondary);\n  }\n}\n.WorkspaceBrowser_empty {\n  padding: 16px 12px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 13px;\n}\n.WorkspaceBrowser_emptyState {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 8px;\n  margin-top: 80px;\n  padding: 0 12px;\n  color: var(--dsw-alias-label-tertiary);\n  font-size: 13px;\n  line-height: 20px;\n}\n.WorkspaceBrowser_emptyState > svg {\n  margin-bottom: 4px;\n  color: var(--dsw-alias-label-caption);\n}\n.WorkspaceBrowser_emptyAction {\n  padding: 0;\n  border: none;\n  background: none;\n  cursor: pointer;\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--dsw-alias-link);\n}\n.WorkspaceBrowser_renameInput {\n  box-sizing: border-box;\n  width: 100%;\n  height: 44px;\n  padding: 7px 14px;\n  border: 0.5px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-lg);\n  outline: none;\n  background: transparent;\n  font-size: 14px;\n  font-weight: 400;\n  line-height: 22px;\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_renameInput:disabled {\n  color: var(--dsw-alias-label-dimmed);\n}\n.WorkspaceBrowser_renameError {\n  margin-top: 8px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-state-error-primary);\n}\n.WorkspaceBrowser_deleteAction:not(:disabled) {\n  color: var(--dsw-alias-state-error-primary);\n}\n.WorkspaceBrowser_deleteStatus {\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--dsw-alias-label-secondary);\n}\n.WorkspaceBrowser_archiveActivity {\n  margin: 0 0 8px;\n  padding-left: 18px;\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--dsw-alias-label-primary);\n}\n.WorkspaceBrowser_archiveActivity li {\n  overflow-wrap: anywhere;\n}\n@media (pointer: coarse) {\n  .WorkspaceBrowser_searchInput,\n  .WorkspaceBrowser_renameInput {\n    font-size: 16px;\n  }\n}\n@media (prefers-reduced-motion: reduce) {\n  .WorkspaceBrowser_wide {\n    animation: none;\n  }\n  .WorkspaceBrowser_skeletonDot,\n  .WorkspaceBrowser_skeletonBar {\n    animation: none;\n  }\n  .WorkspaceBrowser_root:not(.WorkspaceBrowser_rail) .WorkspaceBrowser_sectionHeader.WorkspaceBrowser_searchSpacingMotion,\n  .WorkspaceBrowser_search,\n  .WorkspaceBrowser_sectionLabel,\n  .WorkspaceBrowser_searchSlot,\n  .WorkspaceBrowser_searchInput,\n  .WorkspaceBrowser_headerActions {\n    transition: none;\n  }\n}\n\n/* src/browser/rows/Rows.module.css */\n.Rows_projectRow,\n.Rows_sessionRow {\n  display: flex;\n  align-items: center;\n  gap: var(--dsh-sidebar-label-gap);\n  border-radius: var(--dsw-radius-md);\n  border-inline: var(--dsh-sidebar-paint-inset) solid transparent;\n  background-clip: padding-box;\n  box-sizing: border-box;\n  padding: 0 8px;\n  padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px));\n  cursor: pointer;\n  -webkit-user-select: none;\n  user-select: none;\n  color: var(--dsw-alias-label-primary);\n}\n@media (hover: hover) {\n  .Rows_projectRow:hover {\n    background-color: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.Rows_sessionRow.Rows_selected {\n  background-color: var(--dsw-alias-interactive-bg-hover);\n}\n.Rows_dragPreview {\n  background: var(--dsw-specific-sidebar-fill);\n}\n.Rows_searchResultRow {\n  display: flex;\n  flex-direction: column;\n  align-items: stretch;\n  width: 100%;\n  min-height: 48px;\n  box-sizing: border-box;\n  border: none;\n  border-radius: var(--dsw-radius-lg);\n  padding: 4px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));\n  border-inline: var(--dsh-sidebar-paint-inset) solid transparent;\n  background: transparent;\n  background-clip: padding-box;\n  cursor: pointer;\n  text-align: left;\n  color: var(--dsw-alias-label-primary);\n}\n@media (hover: hover) {\n  .Rows_searchResultRow:hover {\n    background-color: var(--dsw-alias-interactive-bg-hover);\n  }\n}\n.Rows_searchResultRow.Rows_selected {\n  background-color: var(--dsw-alias-interactive-bg-hover);\n}\n.Rows_searchResultHeading {\n  display: flex;\n  align-items: center;\n  min-width: 0;\n}\n.Rows_searchResultTitle {\n  flex: 0 1 auto;\n  min-width: 0;\n  margin: 0 var(--dsh-sidebar-label-gap);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-title-size, 14px);\n  line-height: var(--dsh-sidebar-title-line, 20px);\n}\n.Rows_searchResultMeta {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  min-width: 0;\n  margin-left: calc(16px + var(--dsh-sidebar-label-gap));\n}\n.Rows_searchResultWorkspace,\n.Rows_searchResultSnippet {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-meta-size, 12px);\n  line-height: 17px;\n}\n.Rows_searchResultWorkspace {\n  flex: none;\n  max-width: 40%;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_searchResultWorkspace:only-child {\n  max-width: 100%;\n}\n.Rows_searchResultSnippet {\n  flex: 1;\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n}\n.Rows_projectRow {\n  height: var(--dsh-sidebar-row-height, 28px);\n  align-items: center;\n  box-sizing: border-box;\n}\n.Rows_projectRow .Rows_rowActions {\n  height: 20px;\n}\n.Rows_sessionRow {\n  height: var(--dsh-sidebar-row-height, 28px);\n  gap: 0;\n}\n.Rows_sessionRow .Rows_title {\n  margin: 0 6px 0 var(--dsh-sidebar-label-gap);\n}\n.Rows_slot {\n  flex: none;\n  width: 16px;\n  height: 20px;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_visuallyHidden {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  overflow: hidden;\n  clip: rect(0 0 0 0);\n  white-space: nowrap;\n}\n.Rows_folderActive {\n  color: var(--dsw-alias-state-business-primary);\n}\n.Rows_folderCustom {\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_sessionRow.Rows_tagged {\n  position: relative;\n}\n.Rows_tagTab {\n  position: absolute;\n  inset-block-start: 50%;\n  inset-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px) - 7px);\n  width: 3px;\n  height: 14px;\n  border-radius: 2px;\n  transform: translateY(-50%);\n  pointer-events: none;\n}\n.Rows_bucketDot {\n  flex: none;\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n}\n.Rows_projectRow .Rows_chevron {\n  display: none;\n}\n@media (hover: hover) {\n  .Rows_projectRow:hover .Rows_chevron {\n    display: inline-flex;\n  }\n  .Rows_projectRow:hover .Rows_folder {\n    display: none;\n  }\n}\n.Rows_arrow {\n  transition: transform 150ms var(--ds-ease-in-out);\n}\n.Rows_arrowOpen {\n  transform: rotate(90deg);\n}\n.Rows_projectText {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n.Rows_title {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-title-size, 14px);\n  line-height: var(--dsh-sidebar-title-line, 20px);\n}\n.Rows_renameInput {\n  min-width: 0;\n  font-size: var(--dsh-sidebar-title-size, 14px);\n  line-height: var(--dsh-sidebar-title-line, 20px);\n  padding: 0 2px;\n  border: 0.5px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-sm);\n  background: var(--dsw-alias-button-elevated-fill);\n  color: inherit;\n  outline: none;\n}\n.Rows_sessionRow .Rows_title {\n  flex: 1;\n}\n.Rows_sessionRow .Rows_title[data-scrolled] {\n  mask-image:\n    linear-gradient(\n      to right,\n      transparent,\n      #000 12px);\n}\n.Rows_sessionRow .Rows_title[data-clipped] {\n  mask-image:\n    linear-gradient(\n      to left,\n      transparent,\n      #000 12px);\n}\n.Rows_sessionRow .Rows_title[data-scrolled][data-clipped] {\n  mask-image:\n    linear-gradient(\n      to right,\n      transparent,\n      #000 12px,\n      #000 calc(100% - 12px),\n      transparent);\n}\n.Rows_meta {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-meta-size, 12px);\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_workspaceChip {\n  flex: none;\n  max-width: 72px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  font-size: var(--dsh-sidebar-time-size, 10px);\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_time {\n  flex: none;\n  font-size: var(--dsh-sidebar-time-size, 10px);\n  line-height: 16px;\n  color: var(--dsw-alias-label-tertiary);\n  margin-inline-end: -1px;\n}\n.Rows_pinIndicator {\n  display: inline-flex;\n  flex: none;\n  width: 16px;\n  height: 20px;\n  align-items: center;\n  justify-content: center;\n  margin-left: 6px;\n  color: var(--dsw-alias-label-caption);\n}\n.Rows_sessionRow.Rows_archived .Rows_title,\n.Rows_searchResultRow.Rows_archived .Rows_searchResultTitle,\n.Rows_searchResultRow.Rows_archived .Rows_searchResultWorkspace,\n.Rows_searchResultRow.Rows_archived .Rows_searchResultSnippet {\n  color: var(--dsw-alias-label-caption);\n}\n.Rows_dot {\n  flex: none;\n}\n.Rows_rowActions {\n  flex: none;\n  display: none;\n  align-items: center;\n  gap: 13px;\n}\n@media (hover: hover) {\n  .Rows_projectRow:hover .Rows_rowActions,\n  .Rows_searchResultRow:hover .Rows_rowActions {\n    display: inline-flex;\n  }\n}\n.Rows_projectRow.Rows_menuOpen .Rows_rowActions {\n  display: inline-flex;\n}\n.Rows_rowQuickActions {\n  display: contents;\n}\n.Rows_searchResultHeading .Rows_rowActions {\n  margin-left: auto;\n}\n.Rows_rowResting {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_rowResting .Rows_pinIndicator {\n  margin-left: 0;\n}\n@media (hover: hover) {\n  .Rows_sessionRow:hover {\n    background-color: var(--dsw-alias-interactive-bg-hover);\n  }\n  .Rows_sessionRow:hover .Rows_rowActions,\n  .Rows_sessionRow.Rows_menuOpen .Rows_rowActions,\n  html[data-input-modality=keyboard] .Rows_sessionRow:focus-within .Rows_rowActions {\n    display: inline-flex;\n  }\n  .Rows_sessionRow:hover .Rows_rowResting,\n  .Rows_sessionRow.Rows_menuOpen .Rows_rowResting,\n  html[data-input-modality=keyboard] .Rows_sessionRow:focus-within .Rows_rowResting {\n    display: none;\n  }\n  .Rows_sessionRow:hover .Rows_title,\n  .Rows_sessionRow.Rows_menuOpen .Rows_title {\n    text-overflow: clip;\n  }\n}\n@media (hover: none) {\n  .Rows_projectRow .Rows_rowActions,\n  .Rows_searchResultRow .Rows_rowActions,\n  .Rows_sessionRow .Rows_rowActions {\n    display: inline-flex;\n  }\n  .Rows_sessionRow .Rows_timestamp,\n  .Rows_sessionRow:has(.Rows_pinnedAction) .Rows_pinIndicator,\n  .Rows_sessionRow .Rows_rowQuickActions > [data-slot] > :not(.Rows_pinnedAction),\n  .Rows_projectRow[aria-expanded=false] .Rows_rowActions {\n    display: none;\n  }\n  .Rows_sessionRow .Rows_pinnedAction {\n    order: -1;\n  }\n}\n.Rows_projectRow.Rows_menuOpen,\n.Rows_sessionRow.Rows_menuOpen {\n  background-color: var(--dsw-alias-interactive-bg-hover);\n}\n.Rows_sessionRow.Rows_dropBefore,\n.Rows_sessionRow.Rows_dropAfter {\n  position: relative;\n}\n.Rows_sessionRow.Rows_dropBefore::before,\n.Rows_sessionRow.Rows_dropAfter::after {\n  content: \"\";\n  position: absolute;\n  z-index: 1;\n  left: calc(-1 * var(--dsh-sidebar-paint-inset));\n  right: calc(4px - var(--dsh-sidebar-paint-inset));\n  height: 12px;\n  background:\n    linear-gradient(\n      55deg,\n      transparent calc(50% - 1px),\n      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),\n      transparent calc(50% + 1px)) 0 0 / 5px 7px no-repeat,\n    linear-gradient(\n      125deg,\n      transparent calc(50% - 1px),\n      var(--dsw-alias-state-business-primary) calc(50% - 1px) calc(50% + 1px),\n      transparent calc(50% + 1px)) 0 5px / 5px 7px no-repeat,\n    linear-gradient(var(--dsw-alias-state-business-primary) 0 0) 4px 5px / calc(100% - 4px) 2px no-repeat;\n  pointer-events: none;\n}\n.Rows_sessionRow.Rows_dropBefore::before {\n  top: -7px;\n}\n.Rows_sessionRow.Rows_dropAfter::after {\n  bottom: -7px;\n}\n.Rows_hoverContent {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n}\n.Rows_hoverTitle {\n  font-size: 14px;\n  line-height: 20px;\n  color: var(--dsw-alias-hovercard-label-primary);\n  overflow-wrap: break-word;\n}\n.Rows_hoverPath {\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-hovercard-label-secondary);\n  word-break: break-all;\n}\n.Rows_hoverTag {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-hovercard-label-secondary);\n}\n.Rows_hoverTagDot {\n  flex: none;\n  width: 8px;\n  height: 8px;\n  border-radius: 2px;\n}\n.Rows_hoverTime {\n  font-size: 12px;\n  line-height: 16px;\n  color: var(--dsw-alias-hovercard-label-secondary);\n}\n.Rows_hoverStatus {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  font-size: 12px;\n  line-height: 20px;\n  color: var(--dsw-alias-hovercard-label-tertiary);\n}\n.Rows_hoverArchived svg {\n  flex-shrink: 0;\n  margin: 0 -4px;\n}\n.Rows_iconButton {\n  flex: none;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 24px;\n  height: 24px;\n  margin: -4px;\n  border: none;\n  border-radius: var(--dsw-radius-xs);\n  padding: 0;\n  background: transparent;\n  cursor: pointer;\n  color: var(--dsw-alias-label-tertiary);\n}\n.Rows_iconButton:focus-visible {\n  outline-offset: -2px;\n}\n@media (hover: hover) {\n  .Rows_iconButton:hover {\n    color: var(--dsw-alias-label-primary);\n  }\n}\n.Rows_chevron {\n  color: var(--dsw-alias-label-caption);\n}\n.Rows_bucketRow .Rows_chevron {\n  display: inline-flex;\n}\n.Rows_bucketRow .Rows_title {\n  color: var(--dsw-alias-label-secondary);\n}\n@media (prefers-reduced-motion: reduce) {\n  .Rows_arrow {\n    animation: none;\n    transition: none;\n  }\n}\n\n/* src/browser/WorkspacePicker.module.css */\n.WorkspacePicker_modalAction {\n  min-width: 72px;\n}\n.WorkspacePicker_modalError,\n.WorkspacePicker_menuStatus {\n  margin-top: 8px;\n  font-size: 12px;\n  line-height: 18px;\n}\n.WorkspacePicker_modalError {\n  color: var(--dsw-alias-state-error-primary);\n}\n.WorkspacePicker_menuStatus,\n.WorkspacePicker_pathSuffix {\n  color: var(--dsw-alias-label-secondary);\n}\n.WorkspacePicker_disambiguated {\n  display: flex;\n  gap: 4px;\n  min-width: 0;\n}\n.WorkspacePicker_title,\n.WorkspacePicker_pathSuffix {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n.WorkspacePicker_pathSuffix {\n  flex: none;\n  max-width: 75%;\n}\n"
   document.head.append(el)
 })();
 

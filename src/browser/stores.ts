@@ -17,11 +17,11 @@ import {
 export const FLAT_SESSION_ORDER_KEY = '__flat_session_order__'
 
 /**
- * Session-list grouping mode: sibling Workspace sections, a Workspace tree,
- * one flat list, one flat list bucketed by update day, or one bucketed by the
- * Session's tag.
+ * Session-list grouping mode: sibling Workspace sections, a Workspace tree
+ * (path prefix), a repository tree (git worktree), one flat list, one flat
+ * list bucketed by update day, or one bucketed by the Session's tag.
  */
-export type SessionGroupBy = 'workspace' | 'workspace-tree' | 'flat' | 'time' | 'tag'
+export type SessionGroupBy = 'workspace' | 'workspace-tree' | 'repository' | 'flat' | 'time' | 'tag'
 /** Session order: saved manual positions or current recency. */
 export type SessionOrderBy = 'manual' | 'updated'
 /**
