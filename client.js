@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({id:"dsh-sidebar-view",factory:require=>{var module={exports:{}};var exports=module.exports;
-;try{console.info('[dsh-sidebar-view] build 2026-11-23T03:38:09.358Z')}catch(e){}
+;try{console.info('[dsh-sidebar-view] build 2026-11-23T03:39:38.124Z')}catch(e){}
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -6506,7 +6506,7 @@ function readFoldRecord(raw) {
 function readPlus() {
   try {
     const raw = globalThis.localStorage?.getItem(PLUS_KEY);
-    if (raw === null || raw === void 0) return PLUS_INIT;
+    if (raw === null || raw === void 0) return { ...PLUS_INIT, worktreeMode: true };
     const parsed = JSON.parse(raw);
     const storedTags = readTagDefinitions(parsed.tags);
     const migrated = storedTags.length === 0 ? migrateSessionColors(parsed.sessionColors) : void 0;
@@ -6514,7 +6514,10 @@ function readPlus() {
     const tagIds = new Set(tags.map((tag) => tag.id));
     const plus = {
       timeMode: parsed.timeMode === true,
-      worktreeMode: parsed.worktreeMode === true,
+      // Repository grouping is the point of this release, so a record written
+      // before the field existed starts in it. An explicit false (the user
+      // picked another group-by) is remembered.
+      worktreeMode: parsed.worktreeMode === void 0 ? true : parsed.worktreeMode === true,
       statusFilter: typeof parsed.statusFilter === "string" ? parsed.statusFilter : "all",
       timeBucketExpansion: typeof parsed.timeBucketExpansion === "object" && parsed.timeBucketExpansion !== null ? parsed.timeBucketExpansion : {},
       textScale: isTextScale(parsed.textScale) ? parsed.textScale : PLUS_INIT.textScale,

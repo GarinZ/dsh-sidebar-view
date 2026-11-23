@@ -167,7 +167,7 @@ function readFoldRecord(raw: unknown): Record<string, boolean> {
 function readPlus(): Plus {
   try {
     const raw = globalThis.localStorage?.getItem(PLUS_KEY)
-    if (raw === null || raw === undefined) return PLUS_INIT
+    if (raw === null || raw === undefined) return { ...PLUS_INIT, worktreeMode: true }
     const parsed = JSON.parse(raw) as Partial<Plus> & { sessionColors?: unknown }
     // Tags replaced the bare per-Session palette ids; lift a pre-tag snapshot
     // once and rewrite the record so the legacy field does not linger.
@@ -177,7 +177,10 @@ function readPlus(): Plus {
     const tagIds = new Set(tags.map(tag => tag.id))
     const plus: Plus = {
       timeMode: parsed.timeMode === true,
-      worktreeMode: parsed.worktreeMode === true,
+      // Repository grouping is the point of this release, so a record written
+      // before the field existed starts in it. An explicit false (the user
+      // picked another group-by) is remembered.
+      worktreeMode: parsed.worktreeMode === undefined ? true : parsed.worktreeMode === true,
       statusFilter: typeof parsed.statusFilter === 'string' ? parsed.statusFilter : 'all',
       timeBucketExpansion: typeof parsed.timeBucketExpansion === 'object' && parsed.timeBucketExpansion !== null
         ? parsed.timeBucketExpansion
