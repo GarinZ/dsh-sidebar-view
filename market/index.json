@@ -29,8 +29,8 @@
         "zh": "侧栏视图"
       },
       "description": {
-        "en": "Re-groups sidebar sessions by workspace, workspace tree, flat list or time buckets, filters them with status tabs (all, running, awaiting, unread), and scales the whole list from compact 24px rows to large text; workspace names on each row are optional. Seats on the shipped sidebar and falls back to it on failure.",
-        "zh": "把侧栏会话按工作区、工作区树、单列表或时间分桶重排，用状态标签页筛选（全部、运行中、待确认、待查看），字号三档同时改变行高与间距（24/28/32px），行尾工作区名可按需显示。挂在原生侧栏上，出错自动回退。"
+        "en": "Re-groups sidebar sessions by repository (folding git worktrees under their main checkout), by workspace tree, flat list, time or tag; adds status tabs (all, running, awaiting, unread), workspace icons, session tags and a three-step type scale, with workspace names on each row optional. Seats on the shipped sidebar and falls back to it on failure.",
+        "zh": "把侧栏会话按仓库（把 git worktree 收到主 checkout 下）、工作区树、单列表、时间或标签重排，提供状态标签页（全部、运行中、待确认、待查看）、工作区图标、会话标签与三档字号，行尾工作区名可按需显示。挂在原生侧栏上，出错自动回退。"
       },
       "author": "Garin",
       "homepage": "https://github.com/GarinZ/dsh-sidebar-view#readme",
@@ -42,6 +42,8 @@
         "keywords": [
           "sidebar",
           "session",
+          "worktree",
+          "repository grouping",
           "time grouping",
           "status tabs",
           "侧栏",
@@ -52,6 +54,16 @@
         "sortKeys": {}
       },
       "versions": [
+        {
+          "version": "1.2.3",
+          "publishTimestamp": 1795422404,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-0 <0.3.0"
+          }
+        },
         {
           "version": "1.1.1",
           "publishTimestamp": 1795086401,
