@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({id:"dsh-sidebar-view",factory:require=>{var module={exports:{}};var exports=module.exports;
-;try{console.info('[dsh-sidebar-view] build 2026-11-23T07:26:48.166Z')}catch(e){}
+;try{console.info('[dsh-sidebar-view] build 2026-11-23T17:37:09.391Z')}catch(e){}
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -2289,18 +2289,18 @@ function deriveGroups(list, workspaces, rowState, statuses, view) {
   const groups = [];
   for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)) {
     const expanded = expandedGroups.has(g.key);
-    const sessions = expanded ? sectionMembers(g.sessions, pinned, archived).map((session) => sessionNode(session, list, statuses, pinned, archived)).filter((node) => matchesStatusFilter(node, statusFilter)) : [];
-    if (statusFilter !== "all" && sessions.length === 0) continue;
+    const matched = expanded || statusFilter !== "all" ? sectionMembers(g.sessions, pinned, archived).map((session) => sessionNode(session, list, statuses, pinned, archived)).filter((node) => matchesStatusFilter(node, statusFilter)) : [];
+    if (statusFilter !== "all" && matched.length === 0) continue;
     groups.push({
       key: g.key,
       workspaceId: g.workspaceId,
       cwd: g.cwd,
       createdAt: g.createdAt,
       label: g.label,
-      sessionCount: statusFilter === "all" ? g.sessions.length : sessions.length,
+      sessionCount: statusFilter === "all" ? g.sessions.length : matched.length,
       expanded,
       containsCurrent: g.key === currentGroup,
-      sessions
+      sessions: expanded ? matched : []
     });
   }
   return groups;
