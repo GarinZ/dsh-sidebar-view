@@ -2,7 +2,7 @@
   "name": "dsh-sidebar-view",
   "version": "1.2.3",
   "icon": "icon.svg",
-  "description": "Adds a time-grouped view and status tabs to the DeepSeek Harness sidebar by seating on the shipped workspace browser: the shipped package stays enabled, the plugin never registers services, and any failure falls back to the shipped UI.",
+  "description": "Adds repository, time and tag grouping, worktree aggregation, status tabs, workspace icons and session tags to the DeepSeek Harness sidebar by seating on the shipped workspace browser: the shipped package stays enabled, the plugin never registers services, and any failure falls back to the shipped UI.",
   "type": "module",
   "main": "./index.js",
   "exports": {
@@ -56,7 +56,10 @@
     "cordis",
     "sidebar",
     "session",
-    "workspace"
+    "workspace",
+    "worktree",
+    "git",
+    "tag"
   ],
   "author": "garin",
   "license": "MIT",
