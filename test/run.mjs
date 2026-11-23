@@ -1,0 +1,21 @@
+import { build } from 'esbuild'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const outfile = path.join(here, '.build', 'tree.test.mjs')
+
+await build({
+  entryPoints: [path.join(here, 'tree.test.ts')],
+  outfile,
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: ['node22'],
+  packages: 'external',
+  logLevel: 'warning',
+})
+
+const result = spawnSync(process.execPath, ['--test', outfile], { stdio: 'inherit' })
+process.exit(result.status ?? 1)

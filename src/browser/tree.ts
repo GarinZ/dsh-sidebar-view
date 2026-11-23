@@ -442,8 +442,11 @@ function sessionNode(
  * Derive the workspace browser groups with every session as a top-level row.
  *
  * Every group shows, except that the archived-only filter drops groups
- * without visible members; sessions populate under expanded groups with
- * pinned rows leading in the selected local order. Blank sessions are
+ * without visible members and a status tab drops groups with no matching
+ * Session. Matching happens even while a group is folded, so a collapsed
+ * group keeps its header and match count instead of disappearing while the
+ * tab badge still counts its row. Sessions populate under expanded groups
+ * with pinned rows leading in the selected local order. Blank sessions are
  * excluded except for the selected provisional New Session row; archived
  * sessions keep their slots and appear per the archived filter. Content
  * search lives outside this derivation (see {@link deriveSearchResults}).
@@ -472,24 +475,29 @@ export function deriveGroups(
   const groups: GroupNode[] = []
   for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)) {
     const expanded = expandedGroups.has(g.key)
-    const sessions = expanded
+    // A status tab narrows what the list shows. Match member rows even while
+    // the group is collapsed, so the tab can tell "no match" apart from a
+    // matching Session hidden inside a collapsed group. Otherwise the whole
+    // group disappears and the list claims 无匹配 while the tab badge counts
+    // the running Session.
+    const matched = expanded || statusFilter !== 'all'
       ? sectionMembers(g.sessions, pinned, archived)
         .map(session => sessionNode(session, list, statuses, pinned, archived))
         .filter(node => matchesStatusFilter(node, statusFilter))
       : []
     // A status tab narrows what the list shows: a group left without a match
     // disappears instead of holding an empty header.
-    if (statusFilter !== 'all' && sessions.length === 0) continue
+    if (statusFilter !== 'all' && matched.length === 0) continue
     groups.push({
       key: g.key,
       workspaceId: g.workspaceId,
       cwd: g.cwd,
       createdAt: g.createdAt,
       label: g.label,
-      sessionCount: statusFilter === 'all' ? g.sessions.length : sessions.length,
+      sessionCount: statusFilter === 'all' ? g.sessions.length : matched.length,
       expanded,
       containsCurrent: g.key === currentGroup,
-      sessions,
+      sessions: expanded ? matched : [],
     })
   }
   return groups
