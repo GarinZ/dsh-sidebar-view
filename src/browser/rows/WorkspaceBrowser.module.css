@@ -702,6 +702,36 @@
   color: var(--dsw-alias-link);
 }
 
+/* Reveal row for the Workspaces the hide-empty toggle removed. It sits after
+   the last group and stays quiet: it restores rows, it is not a Workspace. */
+.hiddenWorkspacesRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: var(--dsh-sidebar-row-height, 28px);
+  margin-top: 2px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  padding: 0 var(--dsh-sidebar-row-padding);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--dsh-sidebar-meta-size, 12px);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.hiddenWorkspacesRow > svg {
+  flex: none;
+}
+
+@media (hover: hover) {
+  .hiddenWorkspacesRow:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+
 /* Rename dialog form (same figma dialog family as the create modals). */
 .renameInput {
   box-sizing: border-box;

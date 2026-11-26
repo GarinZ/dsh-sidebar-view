@@ -85,6 +85,7 @@ type Plus = {
   timeBucketExpansion: Record<string, boolean>
   textScale: TextScale
   showWorkspaceName: boolean
+  hideEmptyWorkspaces: boolean
   /** Workspace id to an `emoji:` / `icon:` spec; absent means the shipped folder glyph. */
   workspaceIcons: Record<string, string>
   /** Named color tags, in the order the picker lists them. */
@@ -101,7 +102,7 @@ const MAX_APPEARANCE_ENTRIES = 400
 const PLUS_KEY = 'dsh.workspace.view.sidebar-view.v1'
 const PLUS_INIT: Plus = {
   timeMode: false, worktreeMode: false, statusFilter: 'all', timeBucketExpansion: {}, textScale: 'normal', showWorkspaceName: false,
-  workspaceIcons: {}, tags: [], sessionTags: {}, tagExpansion: {},
+  hideEmptyWorkspaces: false, workspaceIcons: {}, tags: [], sessionTags: {}, tagExpansion: {},
 }
 
 /**
@@ -187,6 +188,7 @@ function readPlus(): Plus {
         : {},
       textScale: isTextScale(parsed.textScale) ? parsed.textScale : PLUS_INIT.textScale,
       showWorkspaceName: parsed.showWorkspaceName === true,
+      hideEmptyWorkspaces: parsed.hideEmptyWorkspaces === true,
       workspaceIcons: readAppearanceRecord(parsed.workspaceIcons, value => parseIconSpec(value) !== null),
       tags,
       sessionTags: migrated?.sessionTags ?? readAppearanceRecord(parsed.sessionTags, value => tagIds.has(value)),
@@ -224,8 +226,9 @@ const PICKED = [
   'groupBy.time', 'groupBy.tag', 'groupBy.repository',
   'timeBucket.pinned', 'timeBucket.today', 'timeBucket.yesterday', 'timeBucket.week', 'timeBucket.earlier',
   'statusTabs.label', 'statusTab.all', 'statusTab.running', 'statusTab.pending', 'statusTab.unread',
-  'textSize.label', 'textSize.small', 'textSize.normal', 'textSize.large', 'viewOptions.showWorkspaceName',
-  'empty.noMatches',
+  'textSize.label', 'textSize.small', 'textSize.normal', 'textSize.large',
+  'viewOptions.showWorkspaceName', 'viewOptions.hideEmptyWorkspaces', 'hiddenWorkspaces.show',
+  'empty.noMatches', 'empty.allHidden',
   'appearance.workspaceIcon', 'appearance.sessionColor',
   'appearance.icon.title', 'appearance.color.title', 'appearance.icon.hint', 'appearance.color.hint',
   'appearance.tab.emoji', 'appearance.tab.icon', 'appearance.search', 'appearance.noMatches',
@@ -411,6 +414,7 @@ function Seat(props: AnyProps & { Shipped: React.ComponentType<AnyProps> }): Rea
     timeBucketExpansion: plus.timeBucketExpansion,
     textScale: plus.textScale,
     showWorkspaceName: plus.showWorkspaceName,
+    hideEmptyWorkspaces: plus.hideEmptyWorkspaces,
     workspaceIcons: plus.workspaceIcons,
     tags: plus.tags,
     sessionTags: plus.sessionTags,
@@ -445,6 +449,7 @@ function Seat(props: AnyProps & { Shipped: React.ComponentType<AnyProps> }): Rea
     },
     setTextScale: (scale: TextScale): void => setPlus({ textScale: scale }),
     setShowWorkspaceName: (show: boolean): void => setPlus({ showWorkspaceName: show }),
+    setHideEmptyWorkspaces: (hide: boolean): void => setPlus({ hideEmptyWorkspaces: hide }),
     setWorkspaceIcon: (workspaceId: string, spec: string | null): void => {
       const next = { ...plusState.workspaceIcons }
       if (spec === null) delete next[workspaceId]

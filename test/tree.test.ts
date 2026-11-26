@@ -119,6 +119,116 @@ test('every-Session tab still folds collapsed groups', () => {
   ])
 })
 
+test('hideEmptyWorkspaces omits a Workspace with no visible Session', () => {
+  const groups = deriveGroups(
+    list as never,
+    [...workspaces, workspace('ws-empty', [])] as never,
+    rowState() as never,
+    new Map() as never,
+    { expandedGroups: [], statusFilter: 'all', hideEmptyWorkspaces: true },
+  )
+
+  assert.deepEqual(groups.map(group => group.key), ['ws-a', 'ws-b'])
+})
+
+test('hideEmptyWorkspaces off keeps an empty Workspace header', () => {
+  const groups = deriveGroups(
+    list as never,
+    [...workspaces, workspace('ws-empty', [])] as never,
+    rowState() as never,
+    new Map() as never,
+    { expandedGroups: [], statusFilter: 'all', hideEmptyWorkspaces: false },
+  )
+
+  assert.deepEqual(groups.map(group => group.key), ['ws-a', 'ws-b', 'ws-empty'])
+})
+
+test('hideEmptyWorkspaces keeps the Workspace of the current blank Session', () => {
+  const blank = session('session-blank', false, { blank: true, retainedBy: { mainView: 1 } })
+  const blankList = listOf([blank], [blank.id])
+  const groups = deriveGroups(
+    blankList as never,
+    [workspace('ws-empty', []), workspace('ws-blank', [blank.id])] as never,
+    rowState() as never,
+    new Map() as never,
+    { expandedGroups: [], statusFilter: 'all', hideEmptyWorkspaces: true },
+  )
+
+  assert.deepEqual(groups.map(group => group.key), ['ws-blank'])
+  assert.equal(groups[0].sessionCount, 1)
+})
+
+test('hideEmptyWorkspaces keeps a structural ancestor of a kept Workspace', () => {
+  const parent = workspace('ws-parent', [])
+  const child = workspace('ws-child', [runningId])
+  const groups = deriveGroups(
+    listOf([session(runningId, true)], [runningId]) as never,
+    [parent, child] as never,
+    rowState() as never,
+    new Map() as never,
+    {
+      expandedGroups: [],
+      statusFilter: 'all',
+      hideEmptyWorkspaces: true,
+      workspaceParents: new Map([['ws-child', 'ws-parent']]) as never,
+    },
+  )
+
+  assert.deepEqual(groups.map(group => [group.key, group.sessionCount]), [
+    ['ws-parent', 0],
+    ['ws-child', 1],
+  ])
+})
+
+test('hideEmptyWorkspaces drops an empty structural chain whole', () => {
+  const groups = deriveGroups(
+    listOf([], []) as never,
+    [workspace('ws-parent', []), workspace('ws-child', [])] as never,
+    rowState() as never,
+    new Map() as never,
+    {
+      expandedGroups: [],
+      statusFilter: 'all',
+      hideEmptyWorkspaces: true,
+      workspaceParents: new Map([['ws-child', 'ws-parent']]) as never,
+    },
+  )
+
+  assert.deepEqual(groups, [])
+})
+
+test('hideEmptyWorkspaces keeps the ungrouped bucket', () => {
+  const stray = session('session-stray', false)
+  const groups = deriveGroups(
+    listOf([stray], [stray.id]) as never,
+    [workspace('ws-empty', [])] as never,
+    rowState() as never,
+    new Map() as never,
+    { expandedGroups: [], statusFilter: 'all', hideEmptyWorkspaces: true },
+  )
+
+  assert.deepEqual(groups.map(group => group.key), [''])
+})
+
+test('hideEmptyWorkspaces leaves the archived-only inventory unchanged', () => {
+  const archivedId = 'session-archived'
+  const archivedList = listOf([session(archivedId, false)], [archivedId])
+  const state = {
+    pinnedSessionIds: [],
+    archivedSessionIds: [archivedId],
+    archivedFilter: 'only',
+  }
+  const groups = deriveGroups(
+    archivedList as never,
+    [workspace('ws-empty', []), workspace('ws-archived', [archivedId])] as never,
+    state as never,
+    new Map() as never,
+    { expandedGroups: [], statusFilter: 'all', hideEmptyWorkspaces: true },
+  )
+
+  assert.deepEqual(groups.map(group => group.key), ['ws-archived'])
+})
+
 test('status tab counts agree with every grouping mode while collapsed', () => {
   const pendingId = 'session-pending'
   const unreadId = 'session-unread'

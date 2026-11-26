@@ -142,6 +142,10 @@ export interface TreeView {
   ungroupedOrder?: readonly string[]
   /** Status tab; omitted reads as every Session. */
   statusFilter?: SessionStatusFilter
+  /** Drop Workspace groups left with no visible Session; omitted reads as off. */
+  hideEmptyWorkspaces?: boolean
+  /** Nested Workspace parent, so an empty ancestor of a shown group survives the hide. */
+  workspaceParents?: ReadonlyMap<string, WorkspaceId | undefined>
 }
 
 interface Group {
@@ -395,6 +399,34 @@ function groupByWorkspace(
   return groups
 }
 
+/**
+ * Drop Workspace groups that hold no visible Session. A group that only serves
+ * as the parent of a kept group stays, so a tree mode keeps the indentation
+ * path to a Session instead of promoting the descendant to a root; the
+ * ungrouped bucket is not a Workspace and only exists with visible rows.
+ * @param groups - every Workspace group in caller order.
+ * @param parents - nested Workspace parent map for the active tree mode.
+ * @returns the groups the list should render.
+ */
+function withoutEmptyWorkspaces(
+  groups: readonly Group[],
+  parents: ReadonlyMap<string, WorkspaceId | undefined> | undefined,
+): Group[] {
+  const kept = new Set<string>()
+  for (const group of groups) {
+    if (group.sessions.length === 0 && group.key !== UNGROUPED_KEY) continue
+    kept.add(group.key)
+    let parent = parents?.get(group.key)
+    const seen = new Set<string>()
+    while (parent !== undefined && !seen.has(parent)) {
+      seen.add(parent)
+      kept.add(parent)
+      parent = parents?.get(parent)
+    }
+  }
+  return groups.filter(group => kept.has(group.key))
+}
+
 /** Keep navigation presentation independent from domain-owned interaction objects. */
 function visiblePendingKind(kind: string | undefined): SessionPendingInteractionStatus | undefined {
   switch (kind) {
@@ -442,8 +474,10 @@ function sessionNode(
  * Derive the workspace browser groups with every session as a top-level row.
  *
  * Every group shows, except that the archived-only filter drops groups
- * without visible members and a status tab drops groups with no matching
- * Session. Matching happens even while a group is folded, so a collapsed
+ * without visible members, a status tab drops groups with no matching
+ * Session, and the hide-empty preference drops Workspaces without visible
+ * Sessions (keeping structural ancestors of a kept group). Matching happens
+ * even while a group is folded, so a collapsed
  * group keeps its header and match count instead of disappearing while the
  * tab badge still counts its row. Sessions populate under expanded groups
  * with pinned rows leading in the selected local order. Blank sessions are
@@ -472,8 +506,14 @@ export function deriveGroups(
   const currentGroup = current === undefined
     ? undefined
     : owningGroupKey(workspaces, current)
+  const candidates = groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)
+  // Hiding happens after membership is known: the hide is a presentation
+  // choice, while a structural parent still needs its header in a tree mode.
+  const visible = view.hideEmptyWorkspaces === true
+    ? withoutEmptyWorkspaces(candidates, view.workspaceParents)
+    : candidates
   const groups: GroupNode[] = []
-  for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)) {
+  for (const g of visible) {
     const expanded = expandedGroups.has(g.key)
     // A status tab narrows what the list shows. Match member rows even while
     // the group is collapsed, so the tab can tell "no match" apart from a

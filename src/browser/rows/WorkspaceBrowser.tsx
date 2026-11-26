@@ -167,19 +167,22 @@ const TEXT_SCALES: readonly { value: TextScale; key: 'textSize.small' | 'textSiz
 
 /** Grouping, ordering, type scale, and archived-filter menu; own open state so it resets with the wide chrome. */
 function ViewOptionsMenu({
-  groupBy, orderBy, archivedFilter, textScale, showWorkspaceName,
-  onGroupPick, onOrderPick, onArchivedFilterPick, onTextScalePick, onShowWorkspaceNameToggle, t,
+  groupBy, orderBy, archivedFilter, textScale, showWorkspaceName, hideEmptyWorkspaces,
+  onGroupPick, onOrderPick, onArchivedFilterPick, onTextScalePick, onShowWorkspaceNameToggle,
+  onHideEmptyWorkspacesToggle, t,
 }: {
   groupBy: SessionGroupBy
   orderBy: SessionOrderBy
   archivedFilter: ArchivedFilter
   textScale: TextScale
   showWorkspaceName: boolean
+  hideEmptyWorkspaces: boolean
   onGroupPick: (mode: SessionGroupBy) => void
   onOrderPick: (mode: SessionOrderBy) => void
   onArchivedFilterPick: (filter: ArchivedFilter) => void
   onTextScalePick: (scale: TextScale) => void
   onShowWorkspaceNameToggle: (show: boolean) => void
+  onHideEmptyWorkspacesToggle: (hide: boolean) => void
   t: WorkspaceBrowserProps['t']
 }) {
   const [open, setOpen] = useState(false)
@@ -205,12 +208,14 @@ function ViewOptionsMenu({
         groupBy,
         orderBy,
         ...(showWorkspaceName ? ['show-workspace-name'] : []),
+        ...(hideEmptyWorkspaces ? ['hide-empty-workspaces'] : []),
         { default: 'hide-archived', show: 'show-archived', only: 'only-archived' }[archivedFilter],
       ]}
       onSelect={(id) => {
         if (id === 'workspace' || id === 'workspace-tree' || id === 'repository' || id === 'flat' || id === 'time' || id === 'tag') onGroupPick(id)
         else if (id === 'manual' || id === 'updated') onOrderPick(id)
         else if (id === 'show-workspace-name') onShowWorkspaceNameToggle(!showWorkspaceName)
+        else if (id === 'hide-empty-workspaces') onHideEmptyWorkspacesToggle(!hideEmptyWorkspaces)
         else if (id === 'hide-archived') onArchivedFilterPick('default')
         else if (id === 'show-archived') onArchivedFilterPick('show')
         else if (id === 'only-archived') onArchivedFilterPick('only')
@@ -221,6 +226,11 @@ function ViewOptionsMenu({
           id: 'show-workspace-name',
           label: t('viewOptions.showWorkspaceName'),
           icon: showWorkspaceName ? <IconEyeOutlineRegular /> : <IconEyeOffOutlineRegular />,
+        },
+        {
+          id: 'hide-empty-workspaces',
+          label: t('viewOptions.hideEmptyWorkspaces'),
+          icon: hideEmptyWorkspaces ? <IconEyeOffOutlineRegular /> : <IconEyeOutlineRegular />,
         },
         { type: 'separator' as const, id: 'archived-filter-separator' },
         { type: 'label' as const, id: 'filter-by', text: t('filterBy.label') },
@@ -351,6 +361,10 @@ type SessionTreeProps = Pick<
   gitInfos?: ReadonlyMap<string, import('../git.ts').GitInfo> | undefined
   /** Status tab narrowing every group's rows. */
   statusFilter: SessionStatusFilter
+  /** Hide Workspace groups left with no visible Session. */
+  hideEmptyWorkspaces: boolean
+  /** Persist the hide-empty-workspaces preference. */
+  setHideEmptyWorkspaces: (hide: boolean) => void
   /** Explicit persisted group expansion, including descendants in tree mode. */
   groupExpansion: Readonly<Record<string, boolean>>
   /** Persist one Workspace group's expansion. */
@@ -374,16 +388,21 @@ type SessionTreeProps = Pick<
 }
 
 /** The list-empty placeholder — a glyph over the text; a narrowed view names which filter emptied it. */
-function EmptySessions({ rowState, statusFilter, onLeaveArchivedOnly, t }: Pick<SessionTreeProps, 'rowState' | 'onLeaveArchivedOnly' | 't'> & {
+function EmptySessions({
+  rowState, statusFilter, allWorkspacesHidden, onLeaveArchivedOnly, t,
+}: Pick<SessionTreeProps, 'rowState' | 'onLeaveArchivedOnly' | 't'> & {
   /** Active status tab; anything but every Session explains an otherwise unexpected empty list. */
   statusFilter?: SessionStatusFilter
+  /** Every Workspace is empty and the list is hiding them. */
+  allWorkspacesHidden?: boolean
 }) {
   const archivedOnly = rowState.archivedFilter === 'only'
   const filtered = !archivedOnly && statusFilter !== undefined && statusFilter !== 'all'
+  const hiddenByPreference = allWorkspacesHidden === true && !archivedOnly && !filtered
   return (
     <div className={css.emptyState} data-row-key="empty">
       {archivedOnly ? <IconArchiveOutlineRegular size={24} /> : <IconQueueOutlineRegular size={24} />}
-      <div>{archivedOnly ? t('empty.noneArchived') : filtered ? t('empty.noMatches') : t('empty.none')}</div>
+      <div>{archivedOnly ? t('empty.noneArchived') : filtered ? t('empty.noMatches') : hiddenByPreference ? t('empty.allHidden') : t('empty.none')}</div>
       {archivedOnly && (
         <button type="button" className={css.emptyAction} onClick={onLeaveArchivedOnly}>
           {t('empty.viewOthers')}
@@ -401,7 +420,8 @@ function SessionTree({
   onSessionRenameRequest,
   renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu,
   insertWorkspaceBefore,
-  nestWorkspaces, gitParents, gitInfos, groupExpansion, setGroupExpanded, statusFilter,
+  nestWorkspaces, hideEmptyWorkspaces, setHideEmptyWorkspaces,
+  gitParents, gitInfos, groupExpansion, setGroupExpanded, statusFilter,
   setSessionOrder, home, t,
   revealSessionId, onSessionRevealed, shortcuts,
   workspaceIcons, tagsBySession,
@@ -461,9 +481,19 @@ function SessionTree({
       expandedGroups,
       ungroupedOrder: ungroupedSessionIds,
       statusFilter,
+      hideEmptyWorkspaces,
+      workspaceParents: parents,
     }),
-    [list, workspaces, rowState, statuses, expandedGroups, statusFilter, ungroupedSessionIds],
+    [list, workspaces, rowState, statuses, expandedGroups, statusFilter, hideEmptyWorkspaces, parents, ungroupedSessionIds],
   )
+  // Every Workspace absent from the derived list while the hide is on is an
+  // empty one. Status tabs and the archived-only view narrow the list on their
+  // own, so the count (and its reveal row) only speaks for the plain view.
+  const hiddenEmptyWorkspaces = useMemo(() => {
+    if (!hideEmptyWorkspaces || statusFilter !== 'all' || rowState.archivedFilter === 'only') return 0
+    const shown = new Set(groups.map(group => group.key))
+    return workspaces.filter(workspace => !shown.has(workspace.workspaceId)).length
+  }, [groups, hideEmptyWorkspaces, rowState.archivedFilter, statusFilter, workspaces])
   useEffect(() => {
     for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
       if (groupExpansion[key] === false || (key === revealGroup && groupExpansion[key] !== true)) {
@@ -759,6 +789,7 @@ function SessionTree({
   }
 
   const groupRows = rootGroups.map(group => renderGroup(group, 0))
+  if (hiddenEmptyWorkspaces > 0) rowKeys.push('hidden-workspaces')
   return (
     <HoverCardGroup className={clsx(css.treeBody, css.wide)}>
       {workspaceDropAtListStart && <span className={css.listTopDropIndicator} aria-hidden="true" />}
@@ -771,9 +802,29 @@ function SessionTree({
         resetKey={JSON.stringify([animationResetKey, watermarkMotionKey])}
       >
         {groups.length === 0 && (
-          <EmptySessions rowState={rowState} statusFilter={statusFilter} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
+          <EmptySessions
+            rowState={rowState}
+            statusFilter={statusFilter}
+            allWorkspacesHidden={hiddenEmptyWorkspaces > 0}
+            onLeaveArchivedOnly={onLeaveArchivedOnly}
+            t={t}
+          />
         )}
         {groupRows}
+        {/* The toggle removes header rows, which reads like deletion without a
+            breadcrumb back. The count is the only place the hidden inventory
+            is still visible; one click turns the hide off. */}
+        {hiddenEmptyWorkspaces > 0 && (
+          <button
+            type="button"
+            className={css.hiddenWorkspacesRow}
+            data-row-key="hidden-workspaces"
+            onClick={() => { setHideEmptyWorkspaces(false) }}
+          >
+            <IconEyeOutlineRegular size={14} />
+            <span>{t('hiddenWorkspaces.show', { n: hiddenEmptyWorkspaces })}</span>
+          </button>
+        )}
       </AnimatedRows>
     </HoverCardGroup>
   )
@@ -1390,6 +1441,7 @@ export function WorkspaceBrowser({
   const timeBucketExpansion = useStore(s => s.timeBucketExpansion ?? {})
   const textScale = useStore(s => s.textScale ?? 'normal')
   const showWorkspaceName = useStore(s => s.showWorkspaceName === true)
+  const hideEmptyWorkspaces = useStore(s => s.hideEmptyWorkspaces === true)
   const workspaceIcons = useStore(s => (s.workspaceIcons ?? NO_APPEARANCE) as Readonly<Record<string, string>>)
   const tags = useStore(s => (s.tags ?? NO_TAGS) as readonly TagDefinition[])
   const sessionTags = useStore(s => (s.sessionTags ?? NO_APPEARANCE) as Readonly<Record<string, string>>)
@@ -1428,6 +1480,9 @@ export function WorkspaceBrowser({
   }
   const leaveArchivedOnly = (): void => { actions.setArchivedFilter('default') }
   const workspaceReady = workspacePhase === 'ready' && workspaceStreamState !== 'loading'
+  // Hide only once both streams have a baseline: before the summaries land,
+  // every Workspace would look empty and the whole list would flash away.
+  const hideEmptyActive = hideEmptyWorkspaces && list.phase === 'ready' && workspaceReady
   const mainSessionId = Object.values(list.byId)
     .find(session => (session.retainedBy.mainView ?? 0) > 0)?.id
   const currentBlank = mainSessionId !== undefined && list.byId[mainSessionId]?.blank === true
@@ -1784,11 +1839,13 @@ export function WorkspaceBrowser({
               archivedFilter={archivedFilter}
               textScale={textScale}
               showWorkspaceName={showWorkspaceName}
+              hideEmptyWorkspaces={hideEmptyWorkspaces}
               onGroupPick={actions.setGroupBy}
               onOrderPick={(mode) => { actions.setOrderBy(mode, activeSessionOrders) }}
               onArchivedFilterPick={actions.setArchivedFilter}
               onTextScalePick={actions.setTextScale}
               onShowWorkspaceNameToggle={actions.setShowWorkspaceName}
+              onHideEmptyWorkspacesToggle={actions.setHideEmptyWorkspaces}
               t={t}
             />
           )}
@@ -1979,6 +2036,8 @@ export function WorkspaceBrowser({
                   workspaceIcons={workspaceIcons}
                   tagsBySession={tagsBySession}
                   nestWorkspaces={groupBy === 'workspace-tree' || groupBy === 'repository'}
+                  hideEmptyWorkspaces={hideEmptyActive}
+                  setHideEmptyWorkspaces={actions.setHideEmptyWorkspaces}
                   gitParents={groupBy === 'repository' ? repositoryView.parents : undefined}
                   gitInfos={groupBy === 'repository' ? repositoryView.infos : undefined}
                   animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}/${statusFilter}`}

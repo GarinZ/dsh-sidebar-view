@@ -80,6 +80,8 @@ type WorkspaceViewState = {
   textScale?: TextScale
   /** Row-end Workspace name in the flattened views; omitted reads as off. */
   showWorkspaceName?: boolean
+  /** Hide Workspaces with no visible Session; omitted reads as off. */
+  hideEmptyWorkspaces?: boolean
 }
 
 type SessionOrderSource = {
@@ -119,6 +121,7 @@ type WorkspaceViewActions = {
   ) => void
   setArchivedFilter: (draft: WorkspaceViewState, filter: ArchivedFilter) => void
   setStatusFilter: (draft: WorkspaceViewState, filter: SessionStatusFilter) => void
+  setHideEmptyWorkspaces: (draft: WorkspaceViewState, hide: boolean) => void
   setTimeBucketExpanded: (draft: WorkspaceViewState, key: SessionTimeBucket, expanded: boolean) => void
 }
 
@@ -182,6 +185,7 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
       },
       setArchivedFilter: (d, filter: ArchivedFilter) => { d.archivedFilter = filter },
       setStatusFilter: (d, filter: SessionStatusFilter) => { d.statusFilter = filter },
+      setHideEmptyWorkspaces: (d, hide: boolean) => { d.hideEmptyWorkspaces = hide },
       setTimeBucketExpanded: (d, key: SessionTimeBucket, expanded: boolean) => {
         d.timeBucketExpansion = { ...d.timeBucketExpansion, [key]: expanded }
       },
