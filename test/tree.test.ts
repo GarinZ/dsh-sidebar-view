@@ -318,6 +318,20 @@ test('repository mode falls back to a containing repository without git info', (
   assert.equal(parents.get('nested'), 'repo')
 })
 
+test('repository mode picks the nearest repository ancestor', () => {
+  const workspaces = [
+    gitWorkspace('outer', '/tmp/outer', ['session-outer']),
+    gitWorkspace('inner', '/tmp/outer/packages', ['session-inner']),
+    gitWorkspace('app', '/tmp/outer/packages/app'),
+  ]
+  const infos = new Map<string, GitInfo>([
+    ['outer', { kind: 'repository', repoPath: '/tmp/outer' }],
+    ['inner', { kind: 'repository', repoPath: '/tmp/outer/packages' }],
+  ])
+  const parents = computeParents(workspaces, infos)
+  assert.equal(parents.get('app'), 'inner')
+})
+
 test('repository mode does not nest under a plain folder', () => {
   const workspaces = [
     gitWorkspace('plain', '/tmp/plain', ['session-plain']),
