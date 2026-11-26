@@ -363,8 +363,6 @@ type SessionTreeProps = Pick<
   statusFilter: SessionStatusFilter
   /** Hide Workspace groups left with no visible Session. */
   hideEmptyWorkspaces: boolean
-  /** Persist the hide-empty-workspaces preference. */
-  setHideEmptyWorkspaces: (hide: boolean) => void
   /** Explicit persisted group expansion, including descendants in tree mode. */
   groupExpansion: Readonly<Record<string, boolean>>
   /** Persist one Workspace group's expansion. */
@@ -389,20 +387,17 @@ type SessionTreeProps = Pick<
 
 /** The list-empty placeholder — a glyph over the text; a narrowed view names which filter emptied it. */
 function EmptySessions({
-  rowState, statusFilter, allWorkspacesHidden, onLeaveArchivedOnly, t,
+  rowState, statusFilter, onLeaveArchivedOnly, t,
 }: Pick<SessionTreeProps, 'rowState' | 'onLeaveArchivedOnly' | 't'> & {
   /** Active status tab; anything but every Session explains an otherwise unexpected empty list. */
   statusFilter?: SessionStatusFilter
-  /** Every Workspace is empty and the list is hiding them. */
-  allWorkspacesHidden?: boolean
 }) {
   const archivedOnly = rowState.archivedFilter === 'only'
   const filtered = !archivedOnly && statusFilter !== undefined && statusFilter !== 'all'
-  const hiddenByPreference = allWorkspacesHidden === true && !archivedOnly && !filtered
   return (
     <div className={css.emptyState} data-row-key="empty">
       {archivedOnly ? <IconArchiveOutlineRegular size={24} /> : <IconQueueOutlineRegular size={24} />}
-      <div>{archivedOnly ? t('empty.noneArchived') : filtered ? t('empty.noMatches') : hiddenByPreference ? t('empty.allHidden') : t('empty.none')}</div>
+      <div>{archivedOnly ? t('empty.noneArchived') : filtered ? t('empty.noMatches') : t('empty.none')}</div>
       {archivedOnly && (
         <button type="button" className={css.emptyAction} onClick={onLeaveArchivedOnly}>
           {t('empty.viewOthers')}
@@ -420,7 +415,7 @@ function SessionTree({
   onSessionRenameRequest,
   renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu,
   insertWorkspaceBefore,
-  nestWorkspaces, hideEmptyWorkspaces, setHideEmptyWorkspaces,
+  nestWorkspaces, hideEmptyWorkspaces,
   gitParents, gitInfos, groupExpansion, setGroupExpanded, statusFilter,
   setSessionOrder, home, t,
   revealSessionId, onSessionRevealed, shortcuts,
@@ -486,14 +481,6 @@ function SessionTree({
     }),
     [list, workspaces, rowState, statuses, expandedGroups, statusFilter, hideEmptyWorkspaces, parents, ungroupedSessionIds],
   )
-  // Every Workspace absent from the derived list while the hide is on is an
-  // empty one. Status tabs and the archived-only view narrow the list on their
-  // own, so the count (and its reveal row) only speaks for the plain view.
-  const hiddenEmptyWorkspaces = useMemo(() => {
-    if (!hideEmptyWorkspaces || statusFilter !== 'all' || rowState.archivedFilter === 'only') return 0
-    const shown = new Set(groups.map(group => group.key))
-    return workspaces.filter(workspace => !shown.has(workspace.workspaceId)).length
-  }, [groups, hideEmptyWorkspaces, rowState.archivedFilter, statusFilter, workspaces])
   useEffect(() => {
     for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
       if (groupExpansion[key] === false || (key === revealGroup && groupExpansion[key] !== true)) {
@@ -789,7 +776,6 @@ function SessionTree({
   }
 
   const groupRows = rootGroups.map(group => renderGroup(group, 0))
-  if (hiddenEmptyWorkspaces > 0) rowKeys.push('hidden-workspaces')
   return (
     <HoverCardGroup className={clsx(css.treeBody, css.wide)}>
       {workspaceDropAtListStart && <span className={css.listTopDropIndicator} aria-hidden="true" />}
@@ -805,26 +791,11 @@ function SessionTree({
           <EmptySessions
             rowState={rowState}
             statusFilter={statusFilter}
-            allWorkspacesHidden={hiddenEmptyWorkspaces > 0}
             onLeaveArchivedOnly={onLeaveArchivedOnly}
             t={t}
           />
         )}
         {groupRows}
-        {/* The toggle removes header rows, which reads like deletion without a
-            breadcrumb back. The count is the only place the hidden inventory
-            is still visible; one click turns the hide off. */}
-        {hiddenEmptyWorkspaces > 0 && (
-          <button
-            type="button"
-            className={css.hiddenWorkspacesRow}
-            data-row-key="hidden-workspaces"
-            onClick={() => { setHideEmptyWorkspaces(false) }}
-          >
-            <IconEyeOutlineRegular size={14} />
-            <span>{t('hiddenWorkspaces.show', { n: hiddenEmptyWorkspaces })}</span>
-          </button>
-        )}
       </AnimatedRows>
     </HoverCardGroup>
   )
@@ -2037,7 +2008,6 @@ export function WorkspaceBrowser({
                   tagsBySession={tagsBySession}
                   nestWorkspaces={groupBy === 'workspace-tree' || groupBy === 'repository'}
                   hideEmptyWorkspaces={hideEmptyActive}
-                  setHideEmptyWorkspaces={actions.setHideEmptyWorkspaces}
                   gitParents={groupBy === 'repository' ? repositoryView.parents : undefined}
                   gitInfos={groupBy === 'repository' ? repositoryView.infos : undefined}
                   animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}/${statusFilter}`}
