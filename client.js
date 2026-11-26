@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({id:"dsh-sidebar-view",factory:require=>{var module={exports:{}};var exports=module.exports;
-;try{console.info('[dsh-sidebar-view] build 2026-11-26T15:47:37.689Z')}catch(e){}
+;try{console.info('[dsh-sidebar-view] build 2026-11-26T15:59:57.041Z')}catch(e){}
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -633,833 +633,6 @@ function requestAppearance(next) {
 
 // src/browser/git.ts
 var import_react = require("react");
-var readerSource = () => void 0;
-function configureGitReader(source) {
-  readerSource = source;
-}
-var cache = /* @__PURE__ */ new Map();
-var inflight = /* @__PURE__ */ new Map();
-var CACHE_LIMIT = 400;
-function cacheKey(workspace) {
-  return `${workspace.workspaceId}\0${workspace.path}`;
-}
-function normalizePath(path) {
-  return path.replace(/\\/g, "/").replace(/\/+$/, "");
-}
-function joinPath(dir, name2) {
-  return dir.endsWith("/") || dir.endsWith("\\") ? dir + name2 : `${dir}/${name2}`;
-}
-function resolvePath(base, target) {
-  const raw = target.replace(/\\/g, "/");
-  if (raw.startsWith("/") || /^[A-Za-z]:\//.test(raw)) return normalizePath(raw);
-  const stack = normalizePath(base).split("/");
-  for (const part of raw.split("/")) {
-    if (part === "" || part === ".") continue;
-    if (part === "..") stack.pop();
-    else stack.push(part);
-  }
-  return stack.join("/");
-}
-function repoRootOf(gitDir) {
-  const match = /^(.*)\/\.git\/worktrees\/[^/]+$/.exec(normalizePath(gitDir));
-  return match?.[1];
-}
-async function readFirstLine(reader, sessionId, path) {
-  try {
-    const result = await reader.read(sessionId, path, { offset: 1, limit: 1 });
-    if (result.ok !== true) {
-      return { ok: false, code: result.error?.code, kind: result.error?.details?.kind };
-    }
-    const text = result.value?.text ?? "";
-    return { ok: true, text: text.split(/\r?\n/, 1)[0] ?? "" };
-  } catch {
-    return { ok: false };
-  }
-}
-async function readBranch(reader, sessionId, headPath) {
-  const head = await readFirstLine(reader, sessionId, headPath);
-  if (!head.ok || head.text === void 0) return void 0;
-  const match = /^ref:\s*refs\/heads\/(.+)$/.exec(head.text.trim());
-  return match?.[1];
-}
-async function detect(workspace) {
-  const reader = readerSource();
-  const sessionId = workspace.sessionIds[0];
-  if (reader === void 0 || sessionId === void 0) return { kind: "none" };
-  const dotGit = joinPath(workspace.path, ".git");
-  const head = await readFirstLine(reader, sessionId, dotGit);
-  if (head.ok) {
-    const match = /^gitdir:\s*(.+)$/.exec(head.text?.trim() ?? "");
-    if (match?.[1] === void 0) return { kind: "none" };
-    const gitDir = resolvePath(workspace.path, match[1].trim());
-    const repoPath = repoRootOf(gitDir);
-    if (repoPath === void 0) return { kind: "none" };
-    return {
-      kind: "worktree",
-      repoPath,
-      branch: await readBranch(reader, sessionId, joinPath(gitDir, "HEAD"))
-    };
-  }
-  if (head.code === "workspace-file/not-regular-file" && head.kind === "directory") {
-    return {
-      kind: "repository",
-      repoPath: normalizePath(workspace.path),
-      branch: await readBranch(reader, sessionId, joinPath(workspace.path, ".git/HEAD"))
-    };
-  }
-  return { kind: "none" };
-}
-async function probe(workspace) {
-  const key = cacheKey(workspace);
-  const known = cache.get(key);
-  if (known !== void 0) return known;
-  const flying = inflight.get(key);
-  if (flying !== void 0) return flying;
-  const run = detect(workspace).then((info) => {
-    if (cache.size >= CACHE_LIMIT) cache.clear();
-    cache.set(key, info);
-    return info;
-  }).finally(() => {
-    inflight.delete(key);
-  });
-  inflight.set(key, run);
-  return run;
-}
-function computeParents(workspaces, infos) {
-  const byPath = /* @__PURE__ */ new Map();
-  for (const workspace of workspaces) {
-    byPath.set(normalizePath(workspace.path), workspace.workspaceId);
-  }
-  const parents = /* @__PURE__ */ new Map();
-  for (const workspace of workspaces) {
-    const info = infos.get(workspace.workspaceId);
-    if (info?.kind !== "worktree") continue;
-    const parent = byPath.get(normalizePath(info.repoPath));
-    if (parent === void 0 || parent === workspace.workspaceId) continue;
-    parents.set(workspace.workspaceId, parent);
-  }
-  return parents;
-}
-function useRepositoryView(workspaces) {
-  const [revision, setRevision] = (0, import_react.useState)(0);
-  const [waited, setWaited] = (0, import_react.useState)(0);
-  (0, import_react.useEffect)(() => {
-    if (readerSource() !== void 0 || waited >= 2) return;
-    const timer = setTimeout(() => setWaited((value) => value + 1), waited === 0 ? 1200 : 3e3);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [waited]);
-  (0, import_react.useEffect)(() => {
-    let live = true;
-    const pending = workspaces.filter((workspace) => workspace.sessionIds.length > 0 && !cache.has(cacheKey(workspace)) && !inflight.has(cacheKey(workspace)));
-    if (readerSource() === void 0 || pending.length === 0) return;
-    void Promise.all(pending.map(probe)).then(() => {
-      if (live) setRevision((value) => value + 1);
-    });
-    return () => {
-      live = false;
-    };
-  }, [workspaces, waited]);
-  const infos = (0, import_react.useMemo)(() => {
-    const detected = /* @__PURE__ */ new Map();
-    for (const workspace of workspaces) {
-      const info = cache.get(cacheKey(workspace));
-      if (info !== void 0) detected.set(workspace.workspaceId, info);
-    }
-    return detected;
-  }, [workspaces, revision]);
-  const parents = (0, import_react.useMemo)(() => computeParents(workspaces, infos), [workspaces, infos]);
-  return { parents, infos };
-}
-
-// src/browser/rows/WorkspaceBrowser.tsx
-var import_react5 = require("react");
-
-// node_modules/clsx/dist/clsx.mjs
-function r(e) {
-  var t, f, n = "";
-  if ("string" == typeof e || "number" == typeof e) n += e;
-  else if ("object" == typeof e) if (Array.isArray(e)) {
-    var o = e.length;
-    for (t = 0; t < o; t++) e[t] && (f = r(e[t])) && (n && (n += " "), n += f);
-  } else for (f in e) e[f] && (n && (n += " "), n += f);
-  return n;
-}
-function clsx() {
-  for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
-  return n;
-}
-var clsx_default = clsx;
-
-// src/browser/rows/AppearanceDialogs.tsx
-var React = __toESM(require("react"), 1);
-var import_react_dom = require("react-dom");
-var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
-
-// src/browser/rows/AppearanceDialogs.module.css
-var AppearanceDialogs_default = {
-  panel: "AppearanceDialogs_panel",
-  head: "AppearanceDialogs_head",
-  headTitle: "AppearanceDialogs_headTitle",
-  headScope: "AppearanceDialogs_headScope",
-  toolbar: "AppearanceDialogs_toolbar",
-  tabs: "AppearanceDialogs_tabs",
-  tab: "AppearanceDialogs_tab",
-  tabOn: "AppearanceDialogs_tabOn",
-  search: "AppearanceDialogs_search",
-  scroll: "AppearanceDialogs_scroll",
-  groupLabel: "AppearanceDialogs_groupLabel",
-  grid: "AppearanceDialogs_grid",
-  cell: "AppearanceDialogs_cell",
-  cellOn: "AppearanceDialogs_cellOn",
-  empty: "AppearanceDialogs_empty",
-  footer: "AppearanceDialogs_footer",
-  textButton: "AppearanceDialogs_textButton",
-  currentGlyph: "AppearanceDialogs_currentGlyph",
-  primaryButton: "AppearanceDialogs_primaryButton",
-  swatches: "AppearanceDialogs_swatches",
-  swatchButton: "AppearanceDialogs_swatchButton",
-  swatch: "AppearanceDialogs_swatch",
-  swatchOn: "AppearanceDialogs_swatchOn",
-  tagRows: "AppearanceDialogs_tagRows",
-  tagRow: "AppearanceDialogs_tagRow",
-  tagRowOn: "AppearanceDialogs_tagRowOn",
-  tagRowEditing: "AppearanceDialogs_tagRowEditing",
-  tagRowMain: "AppearanceDialogs_tagRowMain",
-  tagRowDot: "AppearanceDialogs_tagRowDot",
-  tagRowLabel: "AppearanceDialogs_tagRowLabel",
-  tagRowAction: "AppearanceDialogs_tagRowAction",
-  tagRowNew: "AppearanceDialogs_tagRowNew",
-  editorLabel: "AppearanceDialogs_editorLabel",
-  dangerPrimary: "AppearanceDialogs_dangerPrimary",
-  nameRow: "AppearanceDialogs_nameRow",
-  nameLabel: "AppearanceDialogs_nameLabel",
-  nameInput: "AppearanceDialogs_nameInput",
-  tagRowDanger: "AppearanceDialogs_tagRowDanger"
-};
-
-// src/browser/rows/AppearanceDialogs.tsx
-var import_jsx_runtime2 = require("react/jsx-runtime");
-var ANCHOR_GAP = 6;
-var VIEWPORT_MARGIN = 8;
-function AppearanceDialogs(props) {
-  const request = React.useSyncExternalStore(subscribeAppearanceRequest, getAppearanceRequest);
-  const [pendingDeleteId, setPendingDeleteId] = React.useState(null);
-  const { t } = props;
-  const close = () => {
-    requestAppearance(null);
-  };
-  const pending = pendingDeleteId === null ? void 0 : props.tags.find((tag) => tag.id === pendingDeleteId);
-  const usedBy = pendingDeleteId === null ? 0 : Object.values(props.sessionTags).filter((id) => id === pendingDeleteId).length;
-  const pendingName = pending === void 0 ? "" : tagName(pending, t);
-  const dismissDelete = () => {
-    setPendingDeleteId(null);
-  };
-  const confirmDelete = () => {
-    if (pendingDeleteId !== null) props.onDeleteTag(pendingDeleteId);
-    setPendingDeleteId(null);
-  };
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-    request !== null && request.kind === "workspace-icon" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(WorkspaceIconPicker, { request, close, ...props }, request.workspaceId),
-    request !== null && request.kind === "session-tag" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-      SessionTagPicker,
-      {
-        request,
-        close,
-        ...props,
-        onDeleteRequest: (tagId) => {
-          close();
-          setPendingDeleteId(tagId);
-        }
-      },
-      request.sessionId
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-      import_dsh_client_ui_primitives.Modal,
-      {
-        open: pending !== void 0,
-        onClose: dismissDelete,
-        title: t("appearance.tag.deleteTitle"),
-        description: pending === void 0 ? "" : usedBy === 0 ? t("appearance.tag.deleteBodyNone", { name: pendingName }) : t("appearance.tag.deleteBody", { name: pendingName, count: usedBy }),
-        closeLabel: t("appearance.cancel"),
-        footer: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.textButton, onClick: dismissDelete, "data-modal-autofocus": true, children: t("appearance.cancel") }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-            "button",
-            {
-              type: "button",
-              className: clsx_default(AppearanceDialogs_default.primaryButton, AppearanceDialogs_default.dangerPrimary),
-              onClick: confirmDelete,
-              children: t("appearance.tag.confirm")
-            }
-          )
-        ] })
-      }
-    )
-  ] });
-}
-function rowKeyOf(request) {
-  return request.kind === "workspace-icon" ? `workspace:${request.workspaceId}` : `session:${request.sessionId}`;
-}
-function tagName(tag, t) {
-  return tag.name.trim() === "" ? t("appearance.color." + tag.color) : tag.name;
-}
-function rowRectOf(key) {
-  const row = document.querySelector(`[data-row-key="${CSS.escape(key)}"]`);
-  if (row === null) return null;
-  const rect = row.getBoundingClientRect();
-  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-}
-function PickerPopover({ request, title, close, children }) {
-  const panelRef = React.useRef(null);
-  const [position, setPosition] = React.useState(null);
-  const closeRef = React.useRef(close);
-  closeRef.current = close;
-  const placeRef = React.useRef(() => {
-  });
-  const rowKey = rowKeyOf(request);
-  React.useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (panel === null) return;
-    const place = () => {
-      const width = panel.offsetWidth;
-      const height = panel.offsetHeight;
-      const viewportWidth = window.innerWidth;
-      const viewportHeight = window.innerHeight;
-      const live = rowRectOf(rowKey);
-      if (live === null && request.anchor === void 0) {
-        closeRef.current();
-        return;
-      }
-      const anchor = live ?? request.anchor;
-      let left = anchor === void 0 ? viewportWidth / 2 - width / 2 : anchor.right + ANCHOR_GAP;
-      let top = anchor === void 0 ? viewportHeight / 3 : anchor.top;
-      if (left + width > viewportWidth - VIEWPORT_MARGIN) {
-        left = anchor === void 0 ? viewportWidth - width - VIEWPORT_MARGIN : anchor.left - ANCHOR_GAP - width;
-      }
-      left = Math.max(VIEWPORT_MARGIN, Math.min(left, viewportWidth - width - VIEWPORT_MARGIN));
-      top = Math.max(VIEWPORT_MARGIN, Math.min(top, viewportHeight - height - VIEWPORT_MARGIN));
-      setPosition((previous) => previous !== null && previous.left === left && previous.top === top ? previous : { left, top });
-    };
-    placeRef.current = place;
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(panel);
-    return () => {
-      observer.disconnect();
-    };
-  }, [request, rowKey]);
-  React.useEffect(() => {
-    panelRef.current?.focus();
-    const onPointerDown = (event) => {
-      if (panelRef.current?.contains(event.target) === true) return;
-      closeRef.current();
-    };
-    const onKeyDown = (event) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      closeRef.current();
-    };
-    const onScroll = () => {
-      placeRef.current();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onScroll);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onScroll);
-    };
-  }, []);
-  return (0, import_react_dom.createPortal)(
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-      "div",
-      {
-        ref: panelRef,
-        role: "dialog",
-        "aria-label": title,
-        tabIndex: -1,
-        className: AppearanceDialogs_default.panel,
-        style: {
-          left: position?.left ?? 0,
-          top: position?.top ?? 0,
-          visibility: position === null ? "hidden" : "visible"
-        },
-        children
-      }
-    ),
-    document.body
-  );
-}
-function Head({ title, scope }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("header", { className: AppearanceDialogs_default.head, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.headTitle, children: title }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.headScope, title: scope, children: scope })
-  ] });
-}
-function WorkspaceIconPicker({ request, close, t, workspaceIcons, onWorkspaceIcon }) {
-  const [face, setFace] = React.useState("emoji");
-  const [query, setQuery] = React.useState("");
-  const current2 = parseIconSpec(workspaceIcons[request.workspaceId]);
-  const pick2 = (spec) => {
-    onWorkspaceIcon(request.workspaceId, formatIconSpec(spec));
-  };
-  const matches = query.trim() === "" ? null : searchIcons(query);
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(PickerPopover, { request, title: t("appearance.icon.title"), close, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Head, { title: t("appearance.icon.title"), scope: request.displayTitle }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: AppearanceDialogs_default.toolbar, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: AppearanceDialogs_default.tabs, role: "group", "aria-label": t("appearance.icon.title"), children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", "aria-pressed": face === "emoji", className: clsx_default(AppearanceDialogs_default.tab, face === "emoji" && AppearanceDialogs_default.tabOn), onClick: () => {
-          setFace("emoji");
-        }, children: t("appearance.tab.emoji") }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", "aria-pressed": face === "icon", className: clsx_default(AppearanceDialogs_default.tab, face === "icon" && AppearanceDialogs_default.tabOn), onClick: () => {
-          setFace("icon");
-        }, children: t("appearance.tab.icon") })
-      ] }),
-      face === "icon" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-        "input",
-        {
-          className: AppearanceDialogs_default.search,
-          value: query,
-          placeholder: t("appearance.search"),
-          "aria-label": t("appearance.search"),
-          onChange: (event) => {
-            setQuery(event.target.value);
-          }
-        }
-      )
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: AppearanceDialogs_default.scroll, children: [
-      face === "emoji" && EMOJI_GROUPS.map((group) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h3", { className: AppearanceDialogs_default.groupLabel, children: t("appearance.group." + group.id) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.grid, children: group.emojis.map((emoji) => {
-          const on = current2?.kind === "emoji" && current2.value === emoji;
-          return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-            "button",
-            {
-              type: "button",
-              className: clsx_default(AppearanceDialogs_default.cell, on && AppearanceDialogs_default.cellOn),
-              "aria-pressed": on,
-              "aria-label": emoji,
-              onClick: () => {
-                pick2({ kind: "emoji", value: emoji });
-              },
-              children: emoji
-            },
-            emoji
-          );
-        }) })
-      ] }, group.id)),
-      face === "icon" && matches !== null && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("section", { children: matches.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.empty, children: t("appearance.noMatches") }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.grid, children: matches.map((name2) => {
-        const on = current2?.kind === "icon" && current2.value === name2;
-        return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-          "button",
-          {
-            type: "button",
-            className: clsx_default(AppearanceDialogs_default.cell, on && AppearanceDialogs_default.cellOn),
-            "aria-pressed": on,
-            "aria-label": name2,
-            title: name2,
-            onClick: () => {
-              pick2({ kind: "icon", value: name2 });
-            },
-            children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(AppearanceIcon, { spec: { kind: "icon", value: name2 }, size: 18 })
-          },
-          name2
-        );
-      }) }) }),
-      face === "icon" && matches === null && ICON_GROUPS.map((group) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h3", { className: AppearanceDialogs_default.groupLabel, children: t("appearance.group." + group.id) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.grid, children: group.icons.map((name2) => {
-          const on = current2?.kind === "icon" && current2.value === name2;
-          return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-            "button",
-            {
-              type: "button",
-              className: clsx_default(AppearanceDialogs_default.cell, on && AppearanceDialogs_default.cellOn),
-              "aria-pressed": on,
-              "aria-label": name2,
-              title: name2,
-              onClick: () => {
-                pick2({ kind: "icon", value: name2 });
-              },
-              children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(AppearanceIcon, { spec: { kind: "icon", value: name2 }, size: 18 })
-            },
-            name2
-          );
-        }) })
-      ] }, group.id))
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("footer", { className: AppearanceDialogs_default.footer, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.textButton, onClick: () => {
-        onWorkspaceIcon(request.workspaceId, null);
-      }, children: t("appearance.reset") }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.currentGlyph, "aria-hidden": true, children: current2 === null ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_dsh_client_ui_primitives.IconFolderOpenRegular, { size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(AppearanceIcon, { spec: current2, size: 14 }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.primaryButton, onClick: close, children: t("appearance.done") })
-    ] })
-  ] });
-}
-function SessionTagPicker({ request, close, t, tags, sessionTags, onAssignTag, onCreateTag, onUpdateTag, onDeleteRequest }) {
-  const currentId = sessionTags[request.sessionId];
-  const current2 = currentId === void 0 ? void 0 : tags.find((tag) => tag.id === currentId);
-  const [editId, setEditId] = React.useState(current2?.id ?? null);
-  const target = editId === null ? void 0 : tags.find((tag) => tag.id === editId);
-  const [name2, setName] = React.useState(current2 === void 0 ? "" : tagName(current2, t));
-  const [color, setColor] = React.useState(current2?.color ?? "blue");
-  const nameRef = React.useRef(null);
-  const [focusRequest, setFocusRequest] = React.useState(0);
-  const assign = (tag) => {
-    onAssignTag(request.sessionId, tag.id);
-    close();
-  };
-  const startEdit = (tag) => {
-    setEditId(tag.id);
-    setName(tagName(tag, t));
-    setColor(tag.color);
-    setFocusRequest((request2) => request2 + 1);
-  };
-  const startCreate = () => {
-    setEditId(null);
-    setName("");
-    setColor("blue");
-    setFocusRequest((request2) => request2 + 1);
-  };
-  React.useEffect(() => {
-    if (focusRequest === 0) return;
-    const input = nameRef.current;
-    if (input === null) return;
-    input.focus();
-    input.select();
-    input.scrollIntoView({ block: "nearest" });
-  }, [focusRequest]);
-  const pickColor = (id) => {
-    setColor(id);
-    if (target !== void 0) onUpdateTag(target.id, target.name, id);
-  };
-  const commit = () => {
-    const trimmed = name2.trim();
-    if (target !== void 0) {
-      const untouchedFallback = target.name.trim() === "" && trimmed === tagName(target, t);
-      onUpdateTag(target.id, untouchedFallback || trimmed === "" ? target.name : trimmed, color);
-    } else onCreateTag(request.sessionId, trimmed, color);
-    close();
-  };
-  const clear = () => {
-    onAssignTag(request.sessionId, null);
-    close();
-  };
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(PickerPopover, { request, title: t("appearance.color.title"), close, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Head, { title: t("appearance.color.title"), scope: request.displayTitle }),
-    tags.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.tagRows, role: "group", "aria-label": t("appearance.color.title"), children: tags.map((tag) => {
-      const on = tag.id === currentId;
-      const label = tagName(tag, t);
-      return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: clsx_default(AppearanceDialogs_default.tagRow, on && AppearanceDialogs_default.tagRowOn, editId === tag.id && AppearanceDialogs_default.tagRowEditing), children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
-          "button",
-          {
-            type: "button",
-            className: AppearanceDialogs_default.tagRowMain,
-            "aria-pressed": on,
-            title: label,
-            onClick: () => {
-              assign(tag);
-            },
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.tagRowDot, style: { backgroundColor: sessionColorHex(tag.color) }, "aria-hidden": true }),
-              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.tagRowLabel, children: label })
-            ]
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-          "button",
-          {
-            type: "button",
-            className: AppearanceDialogs_default.tagRowAction,
-            "aria-label": t("appearance.tag.edit") + ": " + label,
-            title: t("appearance.tag.edit"),
-            onClick: () => {
-              startEdit(tag);
-            },
-            children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_dsh_client_ui_primitives.IconEditOutlineRegular, { size: 13 })
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-          "button",
-          {
-            type: "button",
-            className: clsx_default(AppearanceDialogs_default.tagRowAction, AppearanceDialogs_default.tagRowDanger),
-            "aria-label": t("appearance.tag.delete") + ": " + label,
-            title: t("appearance.tag.delete"),
-            onClick: () => {
-              onDeleteRequest(tag.id);
-            },
-            children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_dsh_client_ui_primitives.IconCloseOutlineRegular, { size: 13 })
-          }
-        )
-      ] }, tag.id);
-    }) }),
-    editId !== null && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: AppearanceDialogs_default.tagRowNew, onClick: startCreate, children: [
-      "+ ",
-      t("appearance.tag.new")
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.editorLabel, children: target === void 0 ? t("appearance.tag.new") : t("appearance.tag.editing", { name: tagName(target, t) }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.swatches, children: SESSION_COLORS.map((option) => {
-      const on = color === option.id;
-      const label = t("appearance.color." + option.id);
-      return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-        "button",
-        {
-          type: "button",
-          className: clsx_default(AppearanceDialogs_default.swatchButton, on && AppearanceDialogs_default.swatchOn),
-          "aria-pressed": on,
-          "aria-label": label,
-          title: label,
-          onClick: () => {
-            pickColor(option.id);
-          },
-          children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.swatch, style: { backgroundColor: option.hex }, "aria-hidden": true })
-        },
-        option.id
-      );
-    }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { className: AppearanceDialogs_default.nameRow, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.nameLabel, children: t("appearance.tag.name") }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-        "input",
-        {
-          ref: nameRef,
-          className: AppearanceDialogs_default.nameInput,
-          value: name2,
-          maxLength: MAX_TAG_NAME,
-          placeholder: t("appearance.tag.placeholder"),
-          "aria-label": t("appearance.tag.name"),
-          onChange: (event) => {
-            setName(event.currentTarget.value);
-          },
-          onKeyDown: (event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commit();
-            }
-          }
-        }
-      )
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("footer", { className: AppearanceDialogs_default.footer, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.textButton, onClick: clear, children: t("appearance.noColor") }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.currentGlyph, "aria-hidden": true, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.swatch, style: { backgroundColor: sessionColorHex(color) } }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.primaryButton, onClick: commit, children: target === void 0 ? t("appearance.tag.create") : t("appearance.tag.save") })
-    ] })
-  ] });
-}
-
-// src/browser/rows/WorkspaceDialogs.tsx
-var import_react2 = require("react");
-var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
-
-// src/browser/rows/WorkspaceBrowser.module.css
-var WorkspaceBrowser_default = {
-  root: "WorkspaceBrowser_root",
-  rail: "WorkspaceBrowser_rail",
-  searchExpanded: "WorkspaceBrowser_searchExpanded",
-  iconButton: "WorkspaceBrowser_iconButton",
-  searchButton: "WorkspaceBrowser_searchButton",
-  clearButton: "WorkspaceBrowser_clearButton",
-  viewOptionsMenu: "WorkspaceBrowser_viewOptionsMenu",
-  textScaleRow: "WorkspaceBrowser_textScaleRow",
-  textScaleLabel: "WorkspaceBrowser_textScaleLabel",
-  textScaleTrack: "WorkspaceBrowser_textScaleTrack",
-  textScaleOption: "WorkspaceBrowser_textScaleOption",
-  textScaleOptionOn: "WorkspaceBrowser_textScaleOptionOn",
-  sectionHeader: "WorkspaceBrowser_sectionHeader",
-  searchSpacingMotion: "WorkspaceBrowser_searchSpacingMotion",
-  sectionLabel: "WorkspaceBrowser_sectionLabel",
-  sectionLabelHidden: "WorkspaceBrowser_sectionLabelHidden",
-  searchSlot: "WorkspaceBrowser_searchSlot",
-  searchSlotExpanded: "WorkspaceBrowser_searchSlotExpanded",
-  headerActions: "WorkspaceBrowser_headerActions",
-  headerActionsHidden: "WorkspaceBrowser_headerActionsHidden",
-  search: "WorkspaceBrowser_search",
-  searchInput: "WorkspaceBrowser_searchInput",
-  statusTabs: "WorkspaceBrowser_statusTabs",
-  statusTab: "WorkspaceBrowser_statusTab",
-  statusTabActive: "WorkspaceBrowser_statusTabActive",
-  statusTabCount: "WorkspaceBrowser_statusTabCount",
-  listArea: "WorkspaceBrowser_listArea",
-  treeBody: "WorkspaceBrowser_treeBody",
-  wide: "WorkspaceBrowser_wide",
-  "wide-in": "WorkspaceBrowser_wide-in",
-  list: "WorkspaceBrowser_list",
-  flatList: "WorkspaceBrowser_flatList",
-  searchTree: "WorkspaceBrowser_searchTree",
-  groupSection: "WorkspaceBrowser_groupSection",
-  sessionBlock: "WorkspaceBrowser_sessionBlock",
-  sessionOverflowButton: "WorkspaceBrowser_sessionOverflowButton",
-  searchStatus: "WorkspaceBrowser_searchStatus",
-  skeletonRow: "WorkspaceBrowser_skeletonRow",
-  skeletonDot: "WorkspaceBrowser_skeletonDot",
-  skeletonBars: "WorkspaceBrowser_skeletonBars",
-  skeletonBar: "WorkspaceBrowser_skeletonBar",
-  "search-skeleton": "WorkspaceBrowser_search-skeleton",
-  skeletonBarWide: "WorkspaceBrowser_skeletonBarWide",
-  listTopDropIndicator: "WorkspaceBrowser_listTopDropIndicator",
-  workspaceDropBefore: "WorkspaceBrowser_workspaceDropBefore",
-  workspaceDropAfter: "WorkspaceBrowser_workspaceDropAfter",
-  listTopDropActive: "WorkspaceBrowser_listTopDropActive",
-  empty: "WorkspaceBrowser_empty",
-  emptyState: "WorkspaceBrowser_emptyState",
-  emptyAction: "WorkspaceBrowser_emptyAction",
-  renameInput: "WorkspaceBrowser_renameInput",
-  renameError: "WorkspaceBrowser_renameError",
-  deleteAction: "WorkspaceBrowser_deleteAction",
-  deleteStatus: "WorkspaceBrowser_deleteStatus",
-  archiveActivity: "WorkspaceBrowser_archiveActivity"
-};
-
-// src/browser/rows/WorkspaceDialogs.tsx
-var import_jsx_runtime3 = require("react/jsx-runtime");
-function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteWorkspace, settleWorkspaceAction, t }) {
-  const composingRef = (0, import_react2.useRef)(false);
-  const renameTarget = request.action === "rename" ? request : null;
-  const [renameDraft, setRenameDraft] = (0, import_react2.useState)(request.displayTitle);
-  const [renaming, setRenaming] = (0, import_react2.useState)(false);
-  const [renameError, setRenameError] = (0, import_react2.useState)(null);
-  const renameTrimmed = renameDraft.trim();
-  const renameDuplicate = renameTarget !== null && renameTrimmed !== "" && workspaces.some((w) => w.workspaceId !== renameTarget.workspaceId && w.title === renameTrimmed);
-  const renameBlocked = renaming || renameTrimmed === "" || renameTarget === null || renameTrimmed === renameTarget.storedTitle || renameDuplicate;
-  const closeRename = () => {
-    if (renaming) return;
-    settleWorkspaceAction();
-    setRenameError(null);
-  };
-  const confirmRename = () => {
-    if (renameBlocked) return;
-    setRenaming(true);
-    setRenameError(null);
-    renameWorkspace(renameTarget.workspaceId, renameTrimmed).then(() => {
-      setRenaming(false);
-      settleWorkspaceAction();
-    }).catch((reason) => {
-      setRenaming(false);
-      setRenameError(reason instanceof Error ? reason.message : String(reason));
-    });
-  };
-  const deleteTarget = request.action === "delete" ? request : null;
-  const [deleting, setDeleting] = (0, import_react2.useState)(false);
-  const [deleteCommittedId, setDeleteCommittedId] = (0, import_react2.useState)(null);
-  const [deleteError, setDeleteError] = (0, import_react2.useState)(null);
-  (0, import_react2.useEffect)(() => {
-    if (deleteCommittedId === null || workspaces.some((workspace) => workspace.workspaceId === deleteCommittedId)) return;
-    setDeleting(false);
-    setDeleteCommittedId(null);
-    settleWorkspaceAction();
-  }, [deleteCommittedId, workspaces, settleWorkspaceAction]);
-  const closeDelete = () => {
-    if (deleting) return;
-    settleWorkspaceAction();
-    setDeleteError(null);
-  };
-  const confirmDelete = () => {
-    if (deleting || deleteTarget === null) return;
-    setDeleting(true);
-    setDeleteCommittedId(null);
-    setDeleteError(null);
-    deleteWorkspace(deleteTarget.workspaceId).then(() => {
-      setDeleteCommittedId(deleteTarget.workspaceId);
-    }).catch((reason) => {
-      setDeleting(false);
-      setDeleteError(reason instanceof Error ? reason.message : String(reason));
-    });
-  };
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
-      import_dsh_client_ui_primitives2.Modal,
-      {
-        open: renameTarget !== null,
-        onClose: closeRename,
-        closeLabel: t("close"),
-        title: t("rename.workspace.title"),
-        footer: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_dsh_client_ui_primitives2.Button, { variant: "outline", disabled: renaming, onClick: closeRename, children: t("cancel") }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_dsh_client_ui_primitives2.Button, { variant: "primary", disabled: renameBlocked, onClick: confirmRename, children: t("rename") })
-        ] }),
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-            "input",
-            {
-              className: WorkspaceBrowser_default.renameInput,
-              value: renameDraft,
-              "aria-label": t("field.workspaceName"),
-              "data-modal-autofocus": true,
-              disabled: renaming,
-              onFocus: (e) => {
-                e.target.select();
-              },
-              onChange: (e) => {
-                setRenameDraft(e.target.value);
-                setRenameError(null);
-              },
-              onCompositionStart: () => {
-                composingRef.current = true;
-              },
-              onCompositionEnd: () => {
-                composingRef.current = false;
-              },
-              onKeyDown: (e) => {
-                if (e.key === "Enter" && !composingRef.current) {
-                  e.preventDefault();
-                  confirmRename();
-                }
-              }
-            }
-          ),
-          renameDuplicate && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: WorkspaceBrowser_default.renameError, role: "alert", children: t("conflict.named", { name: renameTrimmed }) }),
-          renameError !== null && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: WorkspaceBrowser_default.renameError, role: "alert", children: renameError })
-        ]
-      }
-    ),
-    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
-      import_dsh_client_ui_primitives2.Modal,
-      {
-        open: deleteTarget !== null,
-        onClose: closeDelete,
-        closeLabel: t("close"),
-        title: t("delete.workspace"),
-        ...deleteTarget === null ? {} : { description: t("delete.desc", { name: deleteTarget.displayTitle }) },
-        footer: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_dsh_client_ui_primitives2.Button, { variant: "outline", disabled: deleting, onClick: closeDelete, children: t("cancel") }),
-          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-            import_dsh_client_ui_primitives2.Button,
-            {
-              variant: "outline",
-              className: WorkspaceBrowser_default.deleteAction,
-              disabled: deleting,
-              onClick: confirmDelete,
-              children: t("delete.workspace")
-            }
-          )
-        ] }),
-        children: [
-          deleting && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: WorkspaceBrowser_default.deleteStatus, role: "status", children: t("delete.pending") }),
-          deleteError !== null && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: WorkspaceBrowser_default.renameError, role: "alert", children: deleteError })
-        ]
-      }
-    )
-  ] });
-}
-
-// src/browser/rows/WorkspaceBrowser.tsx
-var import_dsh_client_ui_primitives5 = require("@deepseek-ai/dsh-client-ui-primitives");
-
-// node_modules/@deepseek-ai/dsh-api-workspace-controller/lib/types/default-workspace.js
-var DEFAULT_WORKSPACE_DIRECTORY = "default-workspace";
-function workspaceDisplayTitle(title, localizedDefault) {
-  return title === DEFAULT_WORKSPACE_DIRECTORY ? localizedDefault : title;
-}
 
 // node_modules/@deepseek-ai/dsh-util-values/lib/index.js
 var SIMPLE_ESCAPES = {
@@ -2506,6 +1679,848 @@ function owningParentFolder(path, parents) {
     }
   }
   return owner;
+}
+
+// src/browser/git.ts
+var readerSource = () => void 0;
+function configureGitReader(source) {
+  readerSource = source;
+}
+var cache = /* @__PURE__ */ new Map();
+var inflight = /* @__PURE__ */ new Map();
+var CACHE_LIMIT = 400;
+function cacheKey(workspace) {
+  return `${workspace.workspaceId}\0${workspace.path}`;
+}
+function normalizePath(path) {
+  return path.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+function joinPath(dir, name2) {
+  return dir.endsWith("/") || dir.endsWith("\\") ? dir + name2 : `${dir}/${name2}`;
+}
+function resolvePath(base, target) {
+  const raw = target.replace(/\\/g, "/");
+  if (raw.startsWith("/") || /^[A-Za-z]:\//.test(raw)) return normalizePath(raw);
+  const stack = normalizePath(base).split("/");
+  for (const part of raw.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") stack.pop();
+    else stack.push(part);
+  }
+  return stack.join("/");
+}
+function repoRootOf(gitDir) {
+  const match = /^(.*)\/\.git\/worktrees\/[^/]+$/.exec(normalizePath(gitDir));
+  return match?.[1];
+}
+async function readFirstLine(reader, sessionId, path) {
+  try {
+    const result = await reader.read(sessionId, path, { offset: 1, limit: 1 });
+    if (result.ok !== true) {
+      return { ok: false, code: result.error?.code, kind: result.error?.details?.kind };
+    }
+    const text = result.value?.text ?? "";
+    return { ok: true, text: text.split(/\r?\n/, 1)[0] ?? "" };
+  } catch {
+    return { ok: false };
+  }
+}
+async function readBranch(reader, sessionId, headPath) {
+  const head = await readFirstLine(reader, sessionId, headPath);
+  if (!head.ok || head.text === void 0) return void 0;
+  const match = /^ref:\s*refs\/heads\/(.+)$/.exec(head.text.trim());
+  return match?.[1];
+}
+async function detect(workspace) {
+  const reader = readerSource();
+  const sessionId = workspace.sessionIds[0];
+  if (reader === void 0 || sessionId === void 0) return { kind: "none" };
+  const dotGit = joinPath(workspace.path, ".git");
+  const head = await readFirstLine(reader, sessionId, dotGit);
+  if (head.ok) {
+    const match = /^gitdir:\s*(.+)$/.exec(head.text?.trim() ?? "");
+    if (match?.[1] === void 0) return { kind: "none" };
+    const gitDir = resolvePath(workspace.path, match[1].trim());
+    const repoPath = repoRootOf(gitDir);
+    if (repoPath === void 0) return { kind: "none" };
+    return {
+      kind: "worktree",
+      repoPath,
+      branch: await readBranch(reader, sessionId, joinPath(gitDir, "HEAD"))
+    };
+  }
+  if (head.code === "workspace-file/not-regular-file" && head.kind === "directory") {
+    return {
+      kind: "repository",
+      repoPath: normalizePath(workspace.path),
+      branch: await readBranch(reader, sessionId, joinPath(workspace.path, ".git/HEAD"))
+    };
+  }
+  return { kind: "none" };
+}
+async function probe(workspace) {
+  const key = cacheKey(workspace);
+  const known = cache.get(key);
+  if (known !== void 0) return known;
+  const flying = inflight.get(key);
+  if (flying !== void 0) return flying;
+  const run = detect(workspace).then((info) => {
+    if (cache.size >= CACHE_LIMIT) cache.clear();
+    cache.set(key, info);
+    return info;
+  }).finally(() => {
+    inflight.delete(key);
+  });
+  inflight.set(key, run);
+  return run;
+}
+function computeParents(workspaces, infos) {
+  const byPath = /* @__PURE__ */ new Map();
+  const paths = [];
+  for (const workspace of workspaces) {
+    byPath.set(normalizePath(workspace.path), workspace.workspaceId);
+    paths.push(workspace.path);
+  }
+  const parents = /* @__PURE__ */ new Map();
+  for (const workspace of workspaces) {
+    const info = infos.get(workspace.workspaceId);
+    if (info?.kind !== "worktree") continue;
+    const parent = byPath.get(normalizePath(info.repoPath));
+    if (parent === void 0 || parent === workspace.workspaceId) continue;
+    parents.set(workspace.workspaceId, parent);
+  }
+  for (const workspace of workspaces) {
+    if (parents.has(workspace.workspaceId)) continue;
+    const info = infos.get(workspace.workspaceId);
+    if (info !== void 0 && info.kind !== "none") continue;
+    const ownerPath = owningParentFolder(workspace.path, paths);
+    if (ownerPath === void 0) continue;
+    const owner = byPath.get(normalizePath(ownerPath));
+    if (owner === void 0 || owner === workspace.workspaceId) continue;
+    if (infos.get(owner)?.kind !== "repository") continue;
+    parents.set(workspace.workspaceId, owner);
+  }
+  return parents;
+}
+function useRepositoryView(workspaces) {
+  const [revision, setRevision] = (0, import_react.useState)(0);
+  const [waited, setWaited] = (0, import_react.useState)(0);
+  (0, import_react.useEffect)(() => {
+    if (readerSource() !== void 0 || waited >= 2) return;
+    const timer = setTimeout(() => setWaited((value) => value + 1), waited === 0 ? 1200 : 3e3);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [waited]);
+  (0, import_react.useEffect)(() => {
+    let live = true;
+    const pending = workspaces.filter((workspace) => workspace.sessionIds.length > 0 && !cache.has(cacheKey(workspace)) && !inflight.has(cacheKey(workspace)));
+    if (readerSource() === void 0 || pending.length === 0) return;
+    void Promise.all(pending.map(probe)).then(() => {
+      if (live) setRevision((value) => value + 1);
+    });
+    return () => {
+      live = false;
+    };
+  }, [workspaces, waited]);
+  const infos = (0, import_react.useMemo)(() => {
+    const detected = /* @__PURE__ */ new Map();
+    for (const workspace of workspaces) {
+      const info = cache.get(cacheKey(workspace));
+      if (info !== void 0) detected.set(workspace.workspaceId, info);
+    }
+    return detected;
+  }, [workspaces, revision]);
+  const parents = (0, import_react.useMemo)(() => computeParents(workspaces, infos), [workspaces, infos]);
+  return { parents, infos };
+}
+
+// src/browser/rows/WorkspaceBrowser.tsx
+var import_react5 = require("react");
+
+// node_modules/clsx/dist/clsx.mjs
+function r(e) {
+  var t, f, n = "";
+  if ("string" == typeof e || "number" == typeof e) n += e;
+  else if ("object" == typeof e) if (Array.isArray(e)) {
+    var o = e.length;
+    for (t = 0; t < o; t++) e[t] && (f = r(e[t])) && (n && (n += " "), n += f);
+  } else for (f in e) e[f] && (n && (n += " "), n += f);
+  return n;
+}
+function clsx() {
+  for (var e, t, f = 0, n = "", o = arguments.length; f < o; f++) (e = arguments[f]) && (t = r(e)) && (n && (n += " "), n += t);
+  return n;
+}
+var clsx_default = clsx;
+
+// src/browser/rows/AppearanceDialogs.tsx
+var React = __toESM(require("react"), 1);
+var import_react_dom = require("react-dom");
+var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+
+// src/browser/rows/AppearanceDialogs.module.css
+var AppearanceDialogs_default = {
+  panel: "AppearanceDialogs_panel",
+  head: "AppearanceDialogs_head",
+  headTitle: "AppearanceDialogs_headTitle",
+  headScope: "AppearanceDialogs_headScope",
+  toolbar: "AppearanceDialogs_toolbar",
+  tabs: "AppearanceDialogs_tabs",
+  tab: "AppearanceDialogs_tab",
+  tabOn: "AppearanceDialogs_tabOn",
+  search: "AppearanceDialogs_search",
+  scroll: "AppearanceDialogs_scroll",
+  groupLabel: "AppearanceDialogs_groupLabel",
+  grid: "AppearanceDialogs_grid",
+  cell: "AppearanceDialogs_cell",
+  cellOn: "AppearanceDialogs_cellOn",
+  empty: "AppearanceDialogs_empty",
+  footer: "AppearanceDialogs_footer",
+  textButton: "AppearanceDialogs_textButton",
+  currentGlyph: "AppearanceDialogs_currentGlyph",
+  primaryButton: "AppearanceDialogs_primaryButton",
+  swatches: "AppearanceDialogs_swatches",
+  swatchButton: "AppearanceDialogs_swatchButton",
+  swatch: "AppearanceDialogs_swatch",
+  swatchOn: "AppearanceDialogs_swatchOn",
+  tagRows: "AppearanceDialogs_tagRows",
+  tagRow: "AppearanceDialogs_tagRow",
+  tagRowOn: "AppearanceDialogs_tagRowOn",
+  tagRowEditing: "AppearanceDialogs_tagRowEditing",
+  tagRowMain: "AppearanceDialogs_tagRowMain",
+  tagRowDot: "AppearanceDialogs_tagRowDot",
+  tagRowLabel: "AppearanceDialogs_tagRowLabel",
+  tagRowAction: "AppearanceDialogs_tagRowAction",
+  tagRowNew: "AppearanceDialogs_tagRowNew",
+  editorLabel: "AppearanceDialogs_editorLabel",
+  dangerPrimary: "AppearanceDialogs_dangerPrimary",
+  nameRow: "AppearanceDialogs_nameRow",
+  nameLabel: "AppearanceDialogs_nameLabel",
+  nameInput: "AppearanceDialogs_nameInput",
+  tagRowDanger: "AppearanceDialogs_tagRowDanger"
+};
+
+// src/browser/rows/AppearanceDialogs.tsx
+var import_jsx_runtime2 = require("react/jsx-runtime");
+var ANCHOR_GAP = 6;
+var VIEWPORT_MARGIN = 8;
+function AppearanceDialogs(props) {
+  const request = React.useSyncExternalStore(subscribeAppearanceRequest, getAppearanceRequest);
+  const [pendingDeleteId, setPendingDeleteId] = React.useState(null);
+  const { t } = props;
+  const close = () => {
+    requestAppearance(null);
+  };
+  const pending = pendingDeleteId === null ? void 0 : props.tags.find((tag) => tag.id === pendingDeleteId);
+  const usedBy = pendingDeleteId === null ? 0 : Object.values(props.sessionTags).filter((id) => id === pendingDeleteId).length;
+  const pendingName = pending === void 0 ? "" : tagName(pending, t);
+  const dismissDelete = () => {
+    setPendingDeleteId(null);
+  };
+  const confirmDelete = () => {
+    if (pendingDeleteId !== null) props.onDeleteTag(pendingDeleteId);
+    setPendingDeleteId(null);
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+    request !== null && request.kind === "workspace-icon" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(WorkspaceIconPicker, { request, close, ...props }, request.workspaceId),
+    request !== null && request.kind === "session-tag" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+      SessionTagPicker,
+      {
+        request,
+        close,
+        ...props,
+        onDeleteRequest: (tagId) => {
+          close();
+          setPendingDeleteId(tagId);
+        }
+      },
+      request.sessionId
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+      import_dsh_client_ui_primitives.Modal,
+      {
+        open: pending !== void 0,
+        onClose: dismissDelete,
+        title: t("appearance.tag.deleteTitle"),
+        description: pending === void 0 ? "" : usedBy === 0 ? t("appearance.tag.deleteBodyNone", { name: pendingName }) : t("appearance.tag.deleteBody", { name: pendingName, count: usedBy }),
+        closeLabel: t("appearance.cancel"),
+        footer: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.textButton, onClick: dismissDelete, "data-modal-autofocus": true, children: t("appearance.cancel") }),
+          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            "button",
+            {
+              type: "button",
+              className: clsx_default(AppearanceDialogs_default.primaryButton, AppearanceDialogs_default.dangerPrimary),
+              onClick: confirmDelete,
+              children: t("appearance.tag.confirm")
+            }
+          )
+        ] })
+      }
+    )
+  ] });
+}
+function rowKeyOf(request) {
+  return request.kind === "workspace-icon" ? `workspace:${request.workspaceId}` : `session:${request.sessionId}`;
+}
+function tagName(tag, t) {
+  return tag.name.trim() === "" ? t("appearance.color." + tag.color) : tag.name;
+}
+function rowRectOf(key) {
+  const row = document.querySelector(`[data-row-key="${CSS.escape(key)}"]`);
+  if (row === null) return null;
+  const rect = row.getBoundingClientRect();
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+}
+function PickerPopover({ request, title, close, children }) {
+  const panelRef = React.useRef(null);
+  const [position, setPosition] = React.useState(null);
+  const closeRef = React.useRef(close);
+  closeRef.current = close;
+  const placeRef = React.useRef(() => {
+  });
+  const rowKey = rowKeyOf(request);
+  React.useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (panel === null) return;
+    const place = () => {
+      const width = panel.offsetWidth;
+      const height = panel.offsetHeight;
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      const live = rowRectOf(rowKey);
+      if (live === null && request.anchor === void 0) {
+        closeRef.current();
+        return;
+      }
+      const anchor = live ?? request.anchor;
+      let left = anchor === void 0 ? viewportWidth / 2 - width / 2 : anchor.right + ANCHOR_GAP;
+      let top = anchor === void 0 ? viewportHeight / 3 : anchor.top;
+      if (left + width > viewportWidth - VIEWPORT_MARGIN) {
+        left = anchor === void 0 ? viewportWidth - width - VIEWPORT_MARGIN : anchor.left - ANCHOR_GAP - width;
+      }
+      left = Math.max(VIEWPORT_MARGIN, Math.min(left, viewportWidth - width - VIEWPORT_MARGIN));
+      top = Math.max(VIEWPORT_MARGIN, Math.min(top, viewportHeight - height - VIEWPORT_MARGIN));
+      setPosition((previous) => previous !== null && previous.left === left && previous.top === top ? previous : { left, top });
+    };
+    placeRef.current = place;
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel);
+    return () => {
+      observer.disconnect();
+    };
+  }, [request, rowKey]);
+  React.useEffect(() => {
+    panelRef.current?.focus();
+    const onPointerDown = (event) => {
+      if (panelRef.current?.contains(event.target) === true) return;
+      closeRef.current();
+    };
+    const onKeyDown = (event) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      closeRef.current();
+    };
+    const onScroll = () => {
+      placeRef.current();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, []);
+  return (0, import_react_dom.createPortal)(
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+      "div",
+      {
+        ref: panelRef,
+        role: "dialog",
+        "aria-label": title,
+        tabIndex: -1,
+        className: AppearanceDialogs_default.panel,
+        style: {
+          left: position?.left ?? 0,
+          top: position?.top ?? 0,
+          visibility: position === null ? "hidden" : "visible"
+        },
+        children
+      }
+    ),
+    document.body
+  );
+}
+function Head({ title, scope }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("header", { className: AppearanceDialogs_default.head, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.headTitle, children: title }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.headScope, title: scope, children: scope })
+  ] });
+}
+function WorkspaceIconPicker({ request, close, t, workspaceIcons, onWorkspaceIcon }) {
+  const [face, setFace] = React.useState("emoji");
+  const [query, setQuery] = React.useState("");
+  const current2 = parseIconSpec(workspaceIcons[request.workspaceId]);
+  const pick2 = (spec) => {
+    onWorkspaceIcon(request.workspaceId, formatIconSpec(spec));
+  };
+  const matches = query.trim() === "" ? null : searchIcons(query);
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(PickerPopover, { request, title: t("appearance.icon.title"), close, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Head, { title: t("appearance.icon.title"), scope: request.displayTitle }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: AppearanceDialogs_default.toolbar, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: AppearanceDialogs_default.tabs, role: "group", "aria-label": t("appearance.icon.title"), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", "aria-pressed": face === "emoji", className: clsx_default(AppearanceDialogs_default.tab, face === "emoji" && AppearanceDialogs_default.tabOn), onClick: () => {
+          setFace("emoji");
+        }, children: t("appearance.tab.emoji") }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", "aria-pressed": face === "icon", className: clsx_default(AppearanceDialogs_default.tab, face === "icon" && AppearanceDialogs_default.tabOn), onClick: () => {
+          setFace("icon");
+        }, children: t("appearance.tab.icon") })
+      ] }),
+      face === "icon" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        "input",
+        {
+          className: AppearanceDialogs_default.search,
+          value: query,
+          placeholder: t("appearance.search"),
+          "aria-label": t("appearance.search"),
+          onChange: (event) => {
+            setQuery(event.target.value);
+          }
+        }
+      )
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: AppearanceDialogs_default.scroll, children: [
+      face === "emoji" && EMOJI_GROUPS.map((group) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h3", { className: AppearanceDialogs_default.groupLabel, children: t("appearance.group." + group.id) }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.grid, children: group.emojis.map((emoji) => {
+          const on = current2?.kind === "emoji" && current2.value === emoji;
+          return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            "button",
+            {
+              type: "button",
+              className: clsx_default(AppearanceDialogs_default.cell, on && AppearanceDialogs_default.cellOn),
+              "aria-pressed": on,
+              "aria-label": emoji,
+              onClick: () => {
+                pick2({ kind: "emoji", value: emoji });
+              },
+              children: emoji
+            },
+            emoji
+          );
+        }) })
+      ] }, group.id)),
+      face === "icon" && matches !== null && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("section", { children: matches.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.empty, children: t("appearance.noMatches") }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.grid, children: matches.map((name2) => {
+        const on = current2?.kind === "icon" && current2.value === name2;
+        return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "button",
+          {
+            type: "button",
+            className: clsx_default(AppearanceDialogs_default.cell, on && AppearanceDialogs_default.cellOn),
+            "aria-pressed": on,
+            "aria-label": name2,
+            title: name2,
+            onClick: () => {
+              pick2({ kind: "icon", value: name2 });
+            },
+            children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(AppearanceIcon, { spec: { kind: "icon", value: name2 }, size: 18 })
+          },
+          name2
+        );
+      }) }) }),
+      face === "icon" && matches === null && ICON_GROUPS.map((group) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h3", { className: AppearanceDialogs_default.groupLabel, children: t("appearance.group." + group.id) }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.grid, children: group.icons.map((name2) => {
+          const on = current2?.kind === "icon" && current2.value === name2;
+          return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+            "button",
+            {
+              type: "button",
+              className: clsx_default(AppearanceDialogs_default.cell, on && AppearanceDialogs_default.cellOn),
+              "aria-pressed": on,
+              "aria-label": name2,
+              title: name2,
+              onClick: () => {
+                pick2({ kind: "icon", value: name2 });
+              },
+              children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(AppearanceIcon, { spec: { kind: "icon", value: name2 }, size: 18 })
+            },
+            name2
+          );
+        }) })
+      ] }, group.id))
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("footer", { className: AppearanceDialogs_default.footer, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.textButton, onClick: () => {
+        onWorkspaceIcon(request.workspaceId, null);
+      }, children: t("appearance.reset") }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.currentGlyph, "aria-hidden": true, children: current2 === null ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_dsh_client_ui_primitives.IconFolderOpenRegular, { size: 14 }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(AppearanceIcon, { spec: current2, size: 14 }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.primaryButton, onClick: close, children: t("appearance.done") })
+    ] })
+  ] });
+}
+function SessionTagPicker({ request, close, t, tags, sessionTags, onAssignTag, onCreateTag, onUpdateTag, onDeleteRequest }) {
+  const currentId = sessionTags[request.sessionId];
+  const current2 = currentId === void 0 ? void 0 : tags.find((tag) => tag.id === currentId);
+  const [editId, setEditId] = React.useState(current2?.id ?? null);
+  const target = editId === null ? void 0 : tags.find((tag) => tag.id === editId);
+  const [name2, setName] = React.useState(current2 === void 0 ? "" : tagName(current2, t));
+  const [color, setColor] = React.useState(current2?.color ?? "blue");
+  const nameRef = React.useRef(null);
+  const [focusRequest, setFocusRequest] = React.useState(0);
+  const assign = (tag) => {
+    onAssignTag(request.sessionId, tag.id);
+    close();
+  };
+  const startEdit = (tag) => {
+    setEditId(tag.id);
+    setName(tagName(tag, t));
+    setColor(tag.color);
+    setFocusRequest((request2) => request2 + 1);
+  };
+  const startCreate = () => {
+    setEditId(null);
+    setName("");
+    setColor("blue");
+    setFocusRequest((request2) => request2 + 1);
+  };
+  React.useEffect(() => {
+    if (focusRequest === 0) return;
+    const input = nameRef.current;
+    if (input === null) return;
+    input.focus();
+    input.select();
+    input.scrollIntoView({ block: "nearest" });
+  }, [focusRequest]);
+  const pickColor = (id) => {
+    setColor(id);
+    if (target !== void 0) onUpdateTag(target.id, target.name, id);
+  };
+  const commit = () => {
+    const trimmed = name2.trim();
+    if (target !== void 0) {
+      const untouchedFallback = target.name.trim() === "" && trimmed === tagName(target, t);
+      onUpdateTag(target.id, untouchedFallback || trimmed === "" ? target.name : trimmed, color);
+    } else onCreateTag(request.sessionId, trimmed, color);
+    close();
+  };
+  const clear = () => {
+    onAssignTag(request.sessionId, null);
+    close();
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(PickerPopover, { request, title: t("appearance.color.title"), close, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(Head, { title: t("appearance.color.title"), scope: request.displayTitle }),
+    tags.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.tagRows, role: "group", "aria-label": t("appearance.color.title"), children: tags.map((tag) => {
+      const on = tag.id === currentId;
+      const label = tagName(tag, t);
+      return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { className: clsx_default(AppearanceDialogs_default.tagRow, on && AppearanceDialogs_default.tagRowOn, editId === tag.id && AppearanceDialogs_default.tagRowEditing), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+          "button",
+          {
+            type: "button",
+            className: AppearanceDialogs_default.tagRowMain,
+            "aria-pressed": on,
+            title: label,
+            onClick: () => {
+              assign(tag);
+            },
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.tagRowDot, style: { backgroundColor: sessionColorHex(tag.color) }, "aria-hidden": true }),
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.tagRowLabel, children: label })
+            ]
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "button",
+          {
+            type: "button",
+            className: AppearanceDialogs_default.tagRowAction,
+            "aria-label": t("appearance.tag.edit") + ": " + label,
+            title: t("appearance.tag.edit"),
+            onClick: () => {
+              startEdit(tag);
+            },
+            children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_dsh_client_ui_primitives.IconEditOutlineRegular, { size: 13 })
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          "button",
+          {
+            type: "button",
+            className: clsx_default(AppearanceDialogs_default.tagRowAction, AppearanceDialogs_default.tagRowDanger),
+            "aria-label": t("appearance.tag.delete") + ": " + label,
+            title: t("appearance.tag.delete"),
+            onClick: () => {
+              onDeleteRequest(tag.id);
+            },
+            children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_dsh_client_ui_primitives.IconCloseOutlineRegular, { size: 13 })
+          }
+        )
+      ] }, tag.id);
+    }) }),
+    editId !== null && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("button", { type: "button", className: AppearanceDialogs_default.tagRowNew, onClick: startCreate, children: [
+      "+ ",
+      t("appearance.tag.new")
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.editorLabel, children: target === void 0 ? t("appearance.tag.new") : t("appearance.tag.editing", { name: tagName(target, t) }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { className: AppearanceDialogs_default.swatches, children: SESSION_COLORS.map((option) => {
+      const on = color === option.id;
+      const label = t("appearance.color." + option.id);
+      return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        "button",
+        {
+          type: "button",
+          className: clsx_default(AppearanceDialogs_default.swatchButton, on && AppearanceDialogs_default.swatchOn),
+          "aria-pressed": on,
+          "aria-label": label,
+          title: label,
+          onClick: () => {
+            pickColor(option.id);
+          },
+          children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.swatch, style: { backgroundColor: option.hex }, "aria-hidden": true })
+        },
+        option.id
+      );
+    }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { className: AppearanceDialogs_default.nameRow, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.nameLabel, children: t("appearance.tag.name") }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        "input",
+        {
+          ref: nameRef,
+          className: AppearanceDialogs_default.nameInput,
+          value: name2,
+          maxLength: MAX_TAG_NAME,
+          placeholder: t("appearance.tag.placeholder"),
+          "aria-label": t("appearance.tag.name"),
+          onChange: (event) => {
+            setName(event.currentTarget.value);
+          },
+          onKeyDown: (event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commit();
+            }
+          }
+        }
+      )
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("footer", { className: AppearanceDialogs_default.footer, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.textButton, onClick: clear, children: t("appearance.noColor") }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.currentGlyph, "aria-hidden": true, children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: AppearanceDialogs_default.swatch, style: { backgroundColor: sessionColorHex(color) } }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { type: "button", className: AppearanceDialogs_default.primaryButton, onClick: commit, children: target === void 0 ? t("appearance.tag.create") : t("appearance.tag.save") })
+    ] })
+  ] });
+}
+
+// src/browser/rows/WorkspaceDialogs.tsx
+var import_react2 = require("react");
+var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
+
+// src/browser/rows/WorkspaceBrowser.module.css
+var WorkspaceBrowser_default = {
+  root: "WorkspaceBrowser_root",
+  rail: "WorkspaceBrowser_rail",
+  searchExpanded: "WorkspaceBrowser_searchExpanded",
+  iconButton: "WorkspaceBrowser_iconButton",
+  searchButton: "WorkspaceBrowser_searchButton",
+  clearButton: "WorkspaceBrowser_clearButton",
+  viewOptionsMenu: "WorkspaceBrowser_viewOptionsMenu",
+  textScaleRow: "WorkspaceBrowser_textScaleRow",
+  textScaleLabel: "WorkspaceBrowser_textScaleLabel",
+  textScaleTrack: "WorkspaceBrowser_textScaleTrack",
+  textScaleOption: "WorkspaceBrowser_textScaleOption",
+  textScaleOptionOn: "WorkspaceBrowser_textScaleOptionOn",
+  sectionHeader: "WorkspaceBrowser_sectionHeader",
+  searchSpacingMotion: "WorkspaceBrowser_searchSpacingMotion",
+  sectionLabel: "WorkspaceBrowser_sectionLabel",
+  sectionLabelHidden: "WorkspaceBrowser_sectionLabelHidden",
+  searchSlot: "WorkspaceBrowser_searchSlot",
+  searchSlotExpanded: "WorkspaceBrowser_searchSlotExpanded",
+  headerActions: "WorkspaceBrowser_headerActions",
+  headerActionsHidden: "WorkspaceBrowser_headerActionsHidden",
+  search: "WorkspaceBrowser_search",
+  searchInput: "WorkspaceBrowser_searchInput",
+  statusTabs: "WorkspaceBrowser_statusTabs",
+  statusTab: "WorkspaceBrowser_statusTab",
+  statusTabActive: "WorkspaceBrowser_statusTabActive",
+  statusTabCount: "WorkspaceBrowser_statusTabCount",
+  listArea: "WorkspaceBrowser_listArea",
+  treeBody: "WorkspaceBrowser_treeBody",
+  wide: "WorkspaceBrowser_wide",
+  "wide-in": "WorkspaceBrowser_wide-in",
+  list: "WorkspaceBrowser_list",
+  flatList: "WorkspaceBrowser_flatList",
+  searchTree: "WorkspaceBrowser_searchTree",
+  groupSection: "WorkspaceBrowser_groupSection",
+  sessionBlock: "WorkspaceBrowser_sessionBlock",
+  sessionOverflowButton: "WorkspaceBrowser_sessionOverflowButton",
+  searchStatus: "WorkspaceBrowser_searchStatus",
+  skeletonRow: "WorkspaceBrowser_skeletonRow",
+  skeletonDot: "WorkspaceBrowser_skeletonDot",
+  skeletonBars: "WorkspaceBrowser_skeletonBars",
+  skeletonBar: "WorkspaceBrowser_skeletonBar",
+  "search-skeleton": "WorkspaceBrowser_search-skeleton",
+  skeletonBarWide: "WorkspaceBrowser_skeletonBarWide",
+  listTopDropIndicator: "WorkspaceBrowser_listTopDropIndicator",
+  workspaceDropBefore: "WorkspaceBrowser_workspaceDropBefore",
+  workspaceDropAfter: "WorkspaceBrowser_workspaceDropAfter",
+  listTopDropActive: "WorkspaceBrowser_listTopDropActive",
+  empty: "WorkspaceBrowser_empty",
+  emptyState: "WorkspaceBrowser_emptyState",
+  emptyAction: "WorkspaceBrowser_emptyAction",
+  renameInput: "WorkspaceBrowser_renameInput",
+  renameError: "WorkspaceBrowser_renameError",
+  deleteAction: "WorkspaceBrowser_deleteAction",
+  deleteStatus: "WorkspaceBrowser_deleteStatus",
+  archiveActivity: "WorkspaceBrowser_archiveActivity"
+};
+
+// src/browser/rows/WorkspaceDialogs.tsx
+var import_jsx_runtime3 = require("react/jsx-runtime");
+function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteWorkspace, settleWorkspaceAction, t }) {
+  const composingRef = (0, import_react2.useRef)(false);
+  const renameTarget = request.action === "rename" ? request : null;
+  const [renameDraft, setRenameDraft] = (0, import_react2.useState)(request.displayTitle);
+  const [renaming, setRenaming] = (0, import_react2.useState)(false);
+  const [renameError, setRenameError] = (0, import_react2.useState)(null);
+  const renameTrimmed = renameDraft.trim();
+  const renameDuplicate = renameTarget !== null && renameTrimmed !== "" && workspaces.some((w) => w.workspaceId !== renameTarget.workspaceId && w.title === renameTrimmed);
+  const renameBlocked = renaming || renameTrimmed === "" || renameTarget === null || renameTrimmed === renameTarget.storedTitle || renameDuplicate;
+  const closeRename = () => {
+    if (renaming) return;
+    settleWorkspaceAction();
+    setRenameError(null);
+  };
+  const confirmRename = () => {
+    if (renameBlocked) return;
+    setRenaming(true);
+    setRenameError(null);
+    renameWorkspace(renameTarget.workspaceId, renameTrimmed).then(() => {
+      setRenaming(false);
+      settleWorkspaceAction();
+    }).catch((reason) => {
+      setRenaming(false);
+      setRenameError(reason instanceof Error ? reason.message : String(reason));
+    });
+  };
+  const deleteTarget = request.action === "delete" ? request : null;
+  const [deleting, setDeleting] = (0, import_react2.useState)(false);
+  const [deleteCommittedId, setDeleteCommittedId] = (0, import_react2.useState)(null);
+  const [deleteError, setDeleteError] = (0, import_react2.useState)(null);
+  (0, import_react2.useEffect)(() => {
+    if (deleteCommittedId === null || workspaces.some((workspace) => workspace.workspaceId === deleteCommittedId)) return;
+    setDeleting(false);
+    setDeleteCommittedId(null);
+    settleWorkspaceAction();
+  }, [deleteCommittedId, workspaces, settleWorkspaceAction]);
+  const closeDelete = () => {
+    if (deleting) return;
+    settleWorkspaceAction();
+    setDeleteError(null);
+  };
+  const confirmDelete = () => {
+    if (deleting || deleteTarget === null) return;
+    setDeleting(true);
+    setDeleteCommittedId(null);
+    setDeleteError(null);
+    deleteWorkspace(deleteTarget.workspaceId).then(() => {
+      setDeleteCommittedId(deleteTarget.workspaceId);
+    }).catch((reason) => {
+      setDeleting(false);
+      setDeleteError(reason instanceof Error ? reason.message : String(reason));
+    });
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+      import_dsh_client_ui_primitives2.Modal,
+      {
+        open: renameTarget !== null,
+        onClose: closeRename,
+        closeLabel: t("close"),
+        title: t("rename.workspace.title"),
+        footer: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_dsh_client_ui_primitives2.Button, { variant: "outline", disabled: renaming, onClick: closeRename, children: t("cancel") }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_dsh_client_ui_primitives2.Button, { variant: "primary", disabled: renameBlocked, onClick: confirmRename, children: t("rename") })
+        ] }),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+            "input",
+            {
+              className: WorkspaceBrowser_default.renameInput,
+              value: renameDraft,
+              "aria-label": t("field.workspaceName"),
+              "data-modal-autofocus": true,
+              disabled: renaming,
+              onFocus: (e) => {
+                e.target.select();
+              },
+              onChange: (e) => {
+                setRenameDraft(e.target.value);
+                setRenameError(null);
+              },
+              onCompositionStart: () => {
+                composingRef.current = true;
+              },
+              onCompositionEnd: () => {
+                composingRef.current = false;
+              },
+              onKeyDown: (e) => {
+                if (e.key === "Enter" && !composingRef.current) {
+                  e.preventDefault();
+                  confirmRename();
+                }
+              }
+            }
+          ),
+          renameDuplicate && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: WorkspaceBrowser_default.renameError, role: "alert", children: t("conflict.named", { name: renameTrimmed }) }),
+          renameError !== null && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: WorkspaceBrowser_default.renameError, role: "alert", children: renameError })
+        ]
+      }
+    ),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+      import_dsh_client_ui_primitives2.Modal,
+      {
+        open: deleteTarget !== null,
+        onClose: closeDelete,
+        closeLabel: t("close"),
+        title: t("delete.workspace"),
+        ...deleteTarget === null ? {} : { description: t("delete.desc", { name: deleteTarget.displayTitle }) },
+        footer: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_dsh_client_ui_primitives2.Button, { variant: "outline", disabled: deleting, onClick: closeDelete, children: t("cancel") }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+            import_dsh_client_ui_primitives2.Button,
+            {
+              variant: "outline",
+              className: WorkspaceBrowser_default.deleteAction,
+              disabled: deleting,
+              onClick: confirmDelete,
+              children: t("delete.workspace")
+            }
+          )
+        ] }),
+        children: [
+          deleting && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: WorkspaceBrowser_default.deleteStatus, role: "status", children: t("delete.pending") }),
+          deleteError !== null && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: WorkspaceBrowser_default.renameError, role: "alert", children: deleteError })
+        ]
+      }
+    )
+  ] });
+}
+
+// src/browser/rows/WorkspaceBrowser.tsx
+var import_dsh_client_ui_primitives5 = require("@deepseek-ai/dsh-client-ui-primitives");
+
+// node_modules/@deepseek-ai/dsh-api-workspace-controller/lib/types/default-workspace.js
+var DEFAULT_WORKSPACE_DIRECTORY = "default-workspace";
+function workspaceDisplayTitle(title, localizedDefault) {
+  return title === DEFAULT_WORKSPACE_DIRECTORY ? localizedDefault : title;
 }
 
 // src/browser/rows/Rows.tsx

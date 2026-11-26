@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import { owningParentFolder } from './tree.ts'
 
 /**
  * Read one text file through the Host's workspace-files service. The service
@@ -154,13 +155,25 @@ async function probe(workspace: GitWorkspace): Promise<GitInfo> {
   return run
 }
 
-function computeParents(
+/**
+ * Resolve the nesting map for repository mode. Git worktrees nest under their
+ * owning checkout. A Workspace without a git shape that sits inside a
+ * registered repository falls back to that repository, so an empty or
+ * unreadable worktree directory is still grouped with its repo instead of
+ * becoming a stray root row.
+ * @param workspaces - registered Workspaces.
+ * @param infos - detected git shape per Workspace id.
+ * @returns worktree/child workspaceId -> owning repository workspaceId.
+ */
+export function computeParents(
   workspaces: readonly GitWorkspace[],
   infos: ReadonlyMap<string, GitInfo>,
 ): ReadonlyMap<string, WorkspaceId> {
   const byPath = new Map<string, WorkspaceId>()
+  const paths: string[] = []
   for (const workspace of workspaces) {
     byPath.set(normalizePath(workspace.path), workspace.workspaceId)
+    paths.push(workspace.path)
   }
   const parents = new Map<string, WorkspaceId>()
   for (const workspace of workspaces) {
@@ -169,6 +182,19 @@ function computeParents(
     const parent = byPath.get(normalizePath(info.repoPath))
     if (parent === undefined || parent === workspace.workspaceId) continue
     parents.set(workspace.workspaceId, parent)
+  }
+  for (const workspace of workspaces) {
+    if (parents.has(workspace.workspaceId)) continue
+    const info = infos.get(workspace.workspaceId)
+    // A detected repository is a group root of its own; only an unknown or
+    // plain-folder Workspace inherits a repository ancestor by path.
+    if (info !== undefined && info.kind !== 'none') continue
+    const ownerPath = owningParentFolder(workspace.path, paths)
+    if (ownerPath === undefined) continue
+    const owner = byPath.get(normalizePath(ownerPath))
+    if (owner === undefined || owner === workspace.workspaceId) continue
+    if (infos.get(owner)?.kind !== 'repository') continue
+    parents.set(workspace.workspaceId, owner)
   }
   return parents
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { deriveFlat, deriveGroups, deriveTagGroups, deriveTimeGroups } from '../src/browser/tree.ts'
+import { computeParents, type GitInfo, type GitWorkspace } from '../src/browser/git.ts'
 
 function session(id: string, running: boolean, extra: Record<string, unknown> = {}) {
   return {
@@ -286,4 +287,136 @@ test('status tab counts agree with every grouping mode while collapsed', () => {
     )
     assert.equal(tag.reduce((count, group) => count + group.sessionCount, 0), expected, `tag ${filter}`)
   }
+})
+
+function gitWorkspace(id: string, path: string, sessionIds: string[] = []): GitWorkspace {
+  return { workspaceId: id, path, sessionIds } as GitWorkspace
+}
+
+test('repository mode nests a detected worktree under its checkout', () => {
+  const workspaces = [
+    gitWorkspace('repo', '/tmp/repo', ['session-repo']),
+    gitWorkspace('worktree', '/tmp/repo-wt', ['session-worktree']),
+  ]
+  const infos = new Map<string, GitInfo>([
+    ['repo', { kind: 'repository', repoPath: '/tmp/repo' }],
+    ['worktree', { kind: 'worktree', repoPath: '/tmp/repo' }],
+  ])
+  const parents = computeParents(workspaces, infos)
+  assert.equal(parents.get('worktree'), 'repo')
+})
+
+test('repository mode falls back to a containing repository without git info', () => {
+  const workspaces = [
+    gitWorkspace('repo', '/tmp/repo', ['session-repo']),
+    gitWorkspace('nested', '/tmp/repo/packages/app'),
+  ]
+  const infos = new Map<string, GitInfo>([
+    ['repo', { kind: 'repository', repoPath: '/tmp/repo' }],
+  ])
+  const parents = computeParents(workspaces, infos)
+  assert.equal(parents.get('nested'), 'repo')
+})
+
+test('repository mode does not nest under a plain folder', () => {
+  const workspaces = [
+    gitWorkspace('plain', '/tmp/plain', ['session-plain']),
+    gitWorkspace('nested', '/tmp/plain/sub'),
+  ]
+  const infos = new Map<string, GitInfo>([
+    ['plain', { kind: 'none' }],
+  ])
+  assert.equal(computeParents(workspaces, infos).size, 0)
+})
+
+test('repository mode keeps a nested repository as its own root', () => {
+  const workspaces = [
+    gitWorkspace('outer', '/tmp/outer', ['session-outer']),
+    gitWorkspace('inner', '/tmp/outer/inner', ['session-inner']),
+  ]
+  const infos = new Map<string, GitInfo>([
+    ['outer', { kind: 'repository', repoPath: '/tmp/outer' }],
+    ['inner', { kind: 'repository', repoPath: '/tmp/outer/inner' }],
+  ])
+  const parents = computeParents(workspaces, infos)
+  assert.equal(parents.has('inner'), false)
+})
+
+test('repository mode leaves an external worktree without its checkout registered', () => {
+  const workspaces = [
+    gitWorkspace('worktree', '/tmp/worktree', ['session-worktree']),
+  ]
+  const infos = new Map<string, GitInfo>([
+    ['worktree', { kind: 'worktree', repoPath: '/tmp/missing-repo' }],
+  ])
+  assert.equal(computeParents(workspaces, infos).size, 0)
+})
+
+test('repository mode leaves sibling workspaces ungrouped, like the legacy deleted paths', () => {
+  const workspaces = [
+    gitWorkspace('repo', '/tmp/repo', ['session-repo']),
+    gitWorkspace('old-notes', '/tmp/repo-notes', ['session-notes']),
+    gitWorkspace('old-qa', '/tmp/repo-qa', ['session-qa']),
+  ]
+  const infos = new Map<string, GitInfo>([
+    ['repo', { kind: 'repository', repoPath: '/tmp/repo' }],
+  ])
+  const parents = computeParents(workspaces, infos)
+  assert.equal(parents.size, 0)
+})
+
+const repoList = listOf([session(runningId, true)])
+
+test('hide-empty + repository parents keeps a non-empty repo parent around an empty worktree', () => {
+  const repoId = 'ws-repo'
+  const worktreeId = 'ws-worktree'
+  const repoWorkspaces = [
+    workspace(repoId, [runningId]),
+    workspace(worktreeId, []),
+  ]
+  const parents = new Map([[worktreeId, repoId]]) as never
+  const groups = deriveGroups(
+    repoList as never,
+    repoWorkspaces as never,
+    rowState() as never,
+    new Map() as never,
+    { expandedGroups: [], statusFilter: 'all', hideEmptyWorkspaces: true, workspaceParents: parents },
+  )
+  assert.deepEqual(groups.map(group => group.key), [repoId])
+})
+
+test('hide-empty + repository parents keeps an empty repo parent of a non-empty worktree', () => {
+  const repoId = 'ws-repo'
+  const worktreeId = 'ws-worktree'
+  const repoWorkspaces = [
+    workspace(repoId, []),
+    workspace(worktreeId, [runningId]),
+  ]
+  const parents = new Map([[worktreeId, repoId]]) as never
+  const groups = deriveGroups(
+    repoList as never,
+    repoWorkspaces as never,
+    rowState() as never,
+    new Map() as never,
+    { expandedGroups: [], statusFilter: 'all', hideEmptyWorkspaces: true, workspaceParents: parents },
+  )
+  assert.deepEqual(groups.map(group => group.key), [repoId, worktreeId])
+})
+
+test('hide-empty off + repository parents renders an empty worktree under its repo', () => {
+  const repoId = 'ws-repo'
+  const worktreeId = 'ws-worktree'
+  const repoWorkspaces = [
+    workspace(repoId, [runningId]),
+    workspace(worktreeId, []),
+  ]
+  const parents = new Map([[worktreeId, repoId]]) as never
+  const groups = deriveGroups(
+    repoList as never,
+    repoWorkspaces as never,
+    rowState() as never,
+    new Map() as never,
+    { expandedGroups: [], statusFilter: 'all', hideEmptyWorkspaces: false, workspaceParents: parents },
+  )
+  assert.deepEqual(groups.map(group => group.key), [repoId, worktreeId])
 })
