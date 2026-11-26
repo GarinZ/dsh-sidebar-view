@@ -1,6 +1,6 @@
 {
   "name": "dsh-sidebar-view",
-  "version": "1.2.4",
+  "version": "1.3.0",
   "icon": "icon.svg",
   "description": "Adds repository, time and tag grouping, worktree aggregation, status tabs, workspace icons and session tags to the DeepSeek Harness sidebar by seating on the shipped workspace browser: the shipped package stays enabled, the plugin never registers services, and any failure falls back to the shipped UI.",
   "type": "module",
