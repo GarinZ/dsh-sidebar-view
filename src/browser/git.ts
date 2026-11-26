@@ -202,7 +202,9 @@ export function computeParents(
 /**
  * Detect git worktrees for the registered workspaces and return the nesting
  * map the sidebar renders. Detection is lazy, cached in memory, and degrades
- * to a flat list whenever the Host offers no file service.
+ * to a flat list whenever the Host offers no file service. A Workspace with
+ * no Session cannot be probed; computeParents() still nests it when it sits
+ * inside a registered repository.
  */
 export function useRepositoryView(workspaces: readonly GitWorkspace[]): RepositoryView {
   const [revision, setRevision] = useState(0)
