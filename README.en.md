@@ -14,7 +14,7 @@
 
 When five or six sessions are open and you come back the next day, the shipped sidebar only stacks them by workspace, so you scroll until you recognize "the one that touched CI yesterday". This plugin folds a repository's main checkout and its git worktrees into two levels, regroups sessions by time or tag, and adds a row of status tabs with live counts — so you can see what is running and what finished while you were away.
 
-It changes how the sidebar is presented and nothing else — a UI add-on rather than a fork. Session data, search and the workspace store stay native, and any failure falls back to the shipped UI.
+It changes how the sidebar is presented and nothing else — a UI add-on rather than a fork. Session data and search stay native; by default the workspace store is untouched too. The only write is the opt-in reconciliation switch described below, which deletes registrations whose directory no longer exists — never files, never sessions. Any failure falls back to the shipped UI.
 
 ![Three views: the view-options menu, grouping by time, and the one-list view](https://raw.githubusercontent.com/GarinZ/dsh-sidebar-view/main/docs/screenshots/overview.png)
 
@@ -66,7 +66,7 @@ Restart the app to take effect. Uninstall:
 dsh plugin --profile web remove dsh-sidebar-view
 ```
 
-The plugin never patches shipped files and never writes user data; remove it and the sidebar is exactly the shipped one again.
+The plugin never patches shipped files and writes no user data by default. The one write is the opt-in "remove directories that no longer exist" switch below; remove the plugin and the sidebar is exactly the shipped one again.
 
 > The desktop app runs the `desktop` profile (managed by Electron, so `--dump-config` is unavailable).
 > To install there, replace `web` with `desktop` above, then quit and reopen the app.
@@ -78,6 +78,7 @@ The plugin never patches shipped files and never writes user data; remove it and
 | DeepSeek Harness `0.2.2-rc.3` · macOS desktop (`desktop` profile) | Verified |
 | DeepSeek Harness `0.2.2-rc.3` · browser / `web` profile | Verified |
 | Clean isolated profile with only this plugin | Verified: boots cleanly |
+| DeepSeek Harness `0.2.3-alpha.2` · macOS · isolated `web` profile | Verified 2026-12-08: clean cold boot; pruned rows leave the open sidebar live |
 | DSH `0.3.x` | Untested; `engines.dsh` refuses the install, so you cannot land on a version that breaks |
 
 The manifest declares `engines.dsh: >=0.2.2-0 <0.3.0`; the host checks it on install, update, and boot. To try a newer host early, opt in explicitly with `dsh plugin --profile <p> allow-version`.
@@ -111,6 +112,10 @@ It removes the **registration only** — never a directory, a session, or any fi
 volume normally takes its parent directory with it, so that case is not treated as a removal. The removal
 goes through the host's own workspace registry, so a running client receives a remove frame and the
 sidebar updates live, with no reload and no restart.
+
+Observed in an isolated DSH_HOME (DSH `0.2.3-alpha.2` · macOS · `web` profile): about 3 seconds after
+two registered directories were deleted, both rows left the open sidebar with no page reload and no
+host restart, and the registry held 1 workspace (2026-12-08).
 
 ```yaml
 # append to the profile's cordis.patch.yml

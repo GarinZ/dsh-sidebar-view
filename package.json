@@ -20,7 +20,8 @@
     "icon.svg",
     "locale/*.json",
     "README.md",
-    "README.en.md"
+    "README.en.md",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "node build.mjs",

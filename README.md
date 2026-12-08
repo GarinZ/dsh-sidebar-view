@@ -16,7 +16,7 @@
 这个插件会把同一仓库的主 checkout 与 git worktree 收成两层，也会按时间、按标签重排，
 再加一排带计数的状态 Tab——一眼看到哪个在跑、哪个跑完了还没看。
 
-它只动侧栏的呈现层——一种界面增强（UI add-on），不碰会话数据、不接管搜索、不改工作区存储，哪一步出错都退回原生界面。
+它只动侧栏的呈现层——一种界面增强（UI add-on），不碰会话数据、不接管搜索，默认也不改工作区存储；唯一的写入是下面那个默认关闭的对账开关，开启后只删除目录已经不存在的注册记录，不删目录、不删会话。哪一步出错都退回原生界面。
 
 ![三个视图：视图选项菜单、按时间分组、单列表](https://raw.githubusercontent.com/GarinZ/dsh-sidebar-view/main/docs/screenshots/overview.png)
 
@@ -69,7 +69,7 @@ dsh plugin --profile web add link:/path/to/dsh-sidebar-view
 dsh plugin --profile web remove dsh-sidebar-view
 ```
 
-插件不改任何原生文件、不写用户数据；卸载后侧栏立刻回到原生样子。
+插件不改任何原生文件；默认不写用户数据。唯一的写入是「清理已经不存在的目录」这个默认关闭的对账开关，见下文；卸载后侧栏立刻回到原生样子。
 
 > 真实桌面应用用的是 `desktop` profile（由 Electron 管理，不能 `--dump-config`）。
 > 装进桌面版就把上面的 `web` 换成 `desktop`，装完退出应用再打开。
@@ -81,6 +81,7 @@ dsh plugin --profile web remove dsh-sidebar-view
 | DeepSeek Harness `0.2.2-rc.3` · macOS Desktop（`desktop` profile） | 已验证 |
 | DeepSeek Harness `0.2.2-rc.3` · 浏览器 / `web` profile | 已验证 |
 | 隔离的干净 profile（只装本插件） | 已验证：启动无报错 |
+| DeepSeek Harness `0.2.3-alpha.2` · macOS · 隔离 `web` profile | 已验证（2026-12-08）：冷启动干净；对账删除后侧栏实时收敛 |
 | DSH `0.3.x` | 未验证；`engines.dsh` 会在安装时直接拒绝，不会让你装上一个会崩的版本 |
 
 `package.json` 声明 `engines.dsh: >=0.2.2-0 <0.3.0`，宿主在安装、更新和启动时都会据此检查；需要提前试用时用 `dsh plugin --profile <p> allow-version` 显式豁免。
@@ -112,6 +113,9 @@ DSH 只在启动时读一次工作区注册表，之后不监听目录。git wor
 它只删除**注册记录**，不删目录、不删会话、不删任何文件；外接盘没挂载时父目录通常也随之消失，
 这种情况不会被视为删除。删除走的是宿主自己的工作区注册表，运行中的客户端会收到 remove 帧，
 侧栏实时更新，不需要刷新或重启。
+
+在隔离 DSH_HOME（DSH `0.2.3-alpha.2` · macOS · `web` profile）实测：删掉两个已注册目录后约 3 秒，
+两行从已打开的侧栏里消失，页面没有刷新、Host 没有重启，注册表里只剩 1 个工作区（2026-12-08）。
 
 ```yaml
 # 在 profile 的 cordis.patch.yml 里追加
