@@ -17,5 +17,6 @@ await build({
   logLevel: 'warning',
 })
 
-const result = spawnSync(process.execPath, ['--test', outfile], { stdio: 'inherit' })
+const hostTest = path.join(here, 'host.test.mjs')
+const result = spawnSync(process.execPath, ['--test', outfile, hostTest], { stdio: 'inherit' })
 process.exit(result.status ?? 1)

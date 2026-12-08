@@ -103,6 +103,25 @@ dsh plugin --profile web remove dsh-sidebar-view
 增量状态存在 `localStorage["dsh.workspace.view.sidebar-view.v1"]`，原生 key
 `dsh.workspace.view.v5` 由原生 store 独占。想彻底重置，把这两个 key 一起删掉即可。
 
+## 可选：清理已经不存在的目录
+
+DSH 只在启动时读一次工作区注册表，之后不监听目录。git worktree 被删掉、临时 clone 被回收之后，
+侧栏里那一行会一直留到下次重启。本插件带一个**默认关闭**的对账开关：打开后宿主每 5 秒扫一次
+已注册目录，连续两次都确认「目录不存在、但父目录还在」才删除这条注册。
+
+它只删除**注册记录**，不删目录、不删会话、不删任何文件；外接盘没挂载时父目录通常也随之消失，
+这种情况不会被视为删除。删除走的是宿主自己的工作区注册表，运行中的客户端会收到 remove 帧，
+侧栏实时更新，不需要刷新或重启。
+
+```yaml
+# 在 profile 的 cordis.patch.yml 里追加
+- id: dsh-sidebar-view
+  config:
+    pruneMissingWorkspaces: true
+    # 可选：pruneIntervalMs（默认 5000）、pruneMinMisses（默认 2）
+    # 可选：pruneStatusFile: /tmp/sidebar-prune.json —— 每轮把扫描结果覆盖写入该文件，排障用
+```
+
 ## 实现方式：坐在原生组件上，而不是接管它
 
 侧栏「会话 / 工作区」整块是同一个组件，注册在 `sidebar.workspaces` 这个 single 槽位上。

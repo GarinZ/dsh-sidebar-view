@@ -99,6 +99,27 @@ Status meanings:
 The incremental state lives in `localStorage["dsh.workspace.view.sidebar-view.v1"]`; the shipped
 `dsh.workspace.view.v5` key stays owned by the shipped store. Delete both to reset.
 
+## Optional: clean up directories that no longer exist
+
+DSH reads the workspace registry once at startup and never watches directories. After a git worktree
+is deleted or a scratch clone is recycled, its row stays in the sidebar until the next restart. The
+plugin ships an **off-by-default** reconcile switch: when enabled, the host scans registered directories
+every 5 seconds and removes a registration only after two consecutive scans agree that the directory is
+gone while its parent directory still exists.
+
+It removes the **registration only** — never a directory, a session, or any file. An unmounted external
+volume normally takes its parent directory with it, so that case is not treated as a removal. The removal
+goes through the host's own workspace registry, so a running client receives a remove frame and the
+sidebar updates live, with no reload and no restart.
+
+```yaml
+# append to the profile's cordis.patch.yml
+- id: dsh-sidebar-view
+  config:
+    pruneMissingWorkspaces: true
+    # optional: pruneIntervalMs (default 5000), pruneMinMisses (default 2)
+```
+
 ## How it works: seated on the shipped component, not replacing it
 
 The whole "sessions / workspaces" area is one component registered on the single
