@@ -331,7 +331,7 @@ function workspaceGroupHalf(e: { clientY: number; currentTarget: HTMLElement }):
 
 type SessionTreeProps = Pick<
   WorkspaceBrowserProps,
-  'useSessionStatus' | 'startSession' | 'open' | 'renderFactorySlot' | 'useContextMenuTarget' | 'useContextMenu'
+  'useSessionStatus' | 'startSession' | 'open' | 'renderFactorySlot' | 'useContextMenuOpener' | 'useContextMenu'
   | 'insertWorkspaceBefore' | 't' | 'usePanelInfo'
   | 'useSessionAccess' | 'useWorkspaceAccess'
 > & PropsRenderSlots<
@@ -413,7 +413,7 @@ function SessionTree({
   rowState, onLeaveArchivedOnly,
   workspaceReady, animationResetKey, usePanelInfo, useSessionAccess, useWorkspaceAccess,
   onSessionRenameRequest,
-  renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu,
+  renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu,
   insertWorkspaceBefore,
   nestWorkspaces, hideEmptyWorkspaces,
   gitParents, gitInfos, groupExpansion, setGroupExpanded, statusFilter,
@@ -663,7 +663,7 @@ function SessionTree({
         <ProjectRowItem
           newShortcut={shortcuts.find(row => row.id === 'session.new')}
           group={group}
-          renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget}
+          renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu} useContextMenuOpener={useContextMenuOpener}
           useWorkspaceAccess={useWorkspaceAccess}
           containsCurrentDescendant={currentAncestors.has(group.key)}
           appearanceIcon={group.workspaceId === undefined ? undefined : (workspaceIcons ?? NO_APPEARANCE)[group.workspaceId]}
@@ -734,7 +734,7 @@ function SessionTree({
               onRenameRequest={onSessionRenameRequest}
               renderSlot={renderSlot}
               renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
-              useContextMenuTarget={useContextMenuTarget}
+              useContextMenuOpener={useContextMenuOpener}
               onReveal={node.id === revealSessionId && group.key === revealGroup
                 ? () => { onSessionRevealed(node.id) }
                 : undefined}
@@ -805,7 +805,7 @@ function SessionTree({
 function FlatList({
   list, sessionIds, rowState, onLeaveArchivedOnly, useSessionStatus, useSessionAccess, open, onSessionRenameRequest,
   usePanelInfo, setSessionOrder, workspaceReady, animationResetKey, statusFilter, workspaceLabelOf, tagsBySession,
-  revealSessionId, onSessionRevealed, renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu, home, t,
+  revealSessionId, onSessionRevealed, renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu, home, t,
 }: Pick<
   SessionTreeProps,
   | 'useSessionStatus'
@@ -813,7 +813,7 @@ function FlatList({
   | 'open'
   | 'onSessionRenameRequest'
   | 'renderSlot'
-  | 'renderFactorySlot' | 'useContextMenuTarget' | 'useContextMenu'
+  | 'renderFactorySlot' | 'useContextMenuOpener' | 'useContextMenu'
   | 'usePanelInfo'
   | 'setSessionOrder'
   | 'workspaceReady'
@@ -881,7 +881,7 @@ function FlatList({
               renderSlot={renderSlot}
               renderFactorySlot={renderFactorySlot}
               useContextMenu={useContextMenu}
-              useContextMenuTarget={useContextMenuTarget}
+              useContextMenuOpener={useContextMenuOpener}
               workspaceLabel={workspaceLabelOf?.(node.id)}
               tag={(tagsBySession ?? NO_TAGS_BY_SESSION)[node.id]}
               onReveal={node.id === revealSessionId
@@ -929,7 +929,7 @@ function TimeGroups({
   list, sessionIds, rowState, statusFilter, bucketExpansion, onToggleBucket, workspaceLabelOf, tagsBySession,
   onLeaveArchivedOnly, useSessionStatus, useSessionAccess, open, onSessionRenameRequest,
   usePanelInfo, workspaceReady, animationResetKey, revealSessionId, onSessionRevealed,
-  renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu, home, t, setSessionOrder,
+  renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu, home, t, setSessionOrder,
 }: Pick<
   SessionTreeProps,
   | 'useSessionStatus'
@@ -937,7 +937,7 @@ function TimeGroups({
   | 'open'
   | 'onSessionRenameRequest'
   | 'renderSlot'
-  | 'renderFactorySlot' | 'useContextMenuTarget' | 'useContextMenu'
+  | 'renderFactorySlot' | 'useContextMenuOpener' | 'useContextMenu'
   | 'usePanelInfo'
   | 'workspaceReady'
   | 'animationResetKey'
@@ -1041,7 +1041,7 @@ function TimeGroups({
                   renderSlot={renderSlot}
                   renderFactorySlot={renderFactorySlot}
                   useContextMenu={useContextMenu}
-                  useContextMenuTarget={useContextMenuTarget}
+                  useContextMenuOpener={useContextMenuOpener}
                   workspaceLabel={workspaceLabelOf?.(node.id)}
                   tag={(tagsBySession ?? NO_TAGS_BY_SESSION)[node.id]}
                   onReveal={node.id === revealSessionId ? () => { onSessionRevealed(node.id) } : undefined}
@@ -1099,7 +1099,7 @@ function TagGroups({
   workspaceLabelOf,
   onLeaveArchivedOnly, useSessionStatus, useSessionAccess, open, onSessionRenameRequest,
   usePanelInfo, workspaceReady, animationResetKey, revealSessionId, onSessionRevealed,
-  renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu, home, t,
+  renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu, home, t,
 }: Pick<
   SessionTreeProps,
   | 'useSessionStatus'
@@ -1107,7 +1107,7 @@ function TagGroups({
   | 'open'
   | 'onSessionRenameRequest'
   | 'renderSlot'
-  | 'renderFactorySlot' | 'useContextMenuTarget' | 'useContextMenu'
+  | 'renderFactorySlot' | 'useContextMenuOpener' | 'useContextMenu'
   | 'usePanelInfo'
   | 'workspaceReady'
   | 'animationResetKey'
@@ -1188,7 +1188,7 @@ function TagGroups({
                 renderSlot={renderSlot}
                 renderFactorySlot={renderFactorySlot}
                 useContextMenu={useContextMenu}
-                useContextMenuTarget={useContextMenuTarget}
+                useContextMenuOpener={useContextMenuOpener}
                 workspaceLabel={workspaceLabelOf?.(node.id)}
                 onReveal={node.id === revealSessionId ? () => { onSessionRevealed(node.id) } : undefined}
                 useSessionAccess={useSessionAccess}
@@ -1372,7 +1372,7 @@ export function WorkspaceBrowser({
   requestAddWorkspace,
   closeAddWorkspace,
   setDirectoryBusy,
-  renderSlot, renderFactorySlot, useContextMenuTarget, useContextMenu,
+  renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu,
   t,
 }: WorkspaceBrowserProps) {
   const home = useHostInfo(info => info.home)
@@ -1926,7 +1926,7 @@ export function WorkspaceBrowser({
                 onSessionRenameRequest={requestSessionRename}
                 renderSlot={renderSlot}
                 renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
-                useContextMenuTarget={useContextMenuTarget}
+                useContextMenuOpener={useContextMenuOpener}
                 revealSessionId={revealSessionId}
                 onSessionRevealed={acknowledgeSessionReveal}
                 home={home}
@@ -1955,7 +1955,7 @@ export function WorkspaceBrowser({
                   onSessionRenameRequest={requestSessionRename}
                   renderSlot={renderSlot}
                   renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
-                  useContextMenuTarget={useContextMenuTarget}
+                  useContextMenuOpener={useContextMenuOpener}
                   revealSessionId={revealSessionId}
                   onSessionRevealed={acknowledgeSessionReveal}
                   home={home}
@@ -1981,7 +1981,7 @@ export function WorkspaceBrowser({
                   onSessionRenameRequest={requestSessionRename}
                   renderSlot={renderSlot}
                   renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
-                  useContextMenuTarget={useContextMenuTarget}
+                  useContextMenuOpener={useContextMenuOpener}
                   setSessionOrder={saveSessionOrder}
                   revealSessionId={revealSessionId}
                   onSessionRevealed={acknowledgeSessionReveal}
@@ -2000,7 +2000,7 @@ export function WorkspaceBrowser({
                   onSessionRenameRequest={requestSessionRename}
                   renderSlot={renderSlot}
                   renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
-                  useContextMenuTarget={useContextMenuTarget}
+                  useContextMenuOpener={useContextMenuOpener}
                   workspaces={orderedWorkspaces}
                   ungroupedSessionIds={orderedUngroupedSessionIds}
                   workspaceReady={workspaceReady}

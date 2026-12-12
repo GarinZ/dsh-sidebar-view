@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.3.7 — 2026-12-12
+
+DSH 0.3.0 removed `useContextMenuTarget` from `@deepseek-ai/dsh-client-ui-primitives`,
+so the seat threw `TypeError: useContextMenuTarget is not a function` on boot and the
+error boundary fell back to the shipped browser. This release moves to the 0.3.0 model
+instead of guarding the old call.
+
+### Changed
+
+- **Context menu wiring follows the 0.3.0 opener model.** The injected hook is now
+  `contextMenuOpener: ctx.contextMenus.opener` (the instance id of the element that
+  opened the shared menu, `null` while none is up) instead of
+  `contextMenuTarget: ctx.contextMenus.active`. Each row mints its own id with
+  `useId()` and compares it — `useContextMenuOpener(opener => opener === menuOpener)`
+  — for the `menuOpen` class and the title marquee, since 0.3.0 trigger props carry no
+  open state.
+- That id is handed to both halves of the gesture: `getTriggerProps(target, handlers,
+  menuOpener)` on the row and `opener: menuOpener` on the `contextMenu.button` factory
+  slot, so the trailing ⋯ button and a right-click on the same row agree on one menu.
+- The button slot now passes `size: 'row'`; 0.3.0's `ContextMenuButtonProps` has no
+  `className`, so the plugin's own `css.iconButton` was dropped.
+- `engines.dsh` is `>=0.3.0-0 <0.4.0`; devDependencies move to `^0.3.0-rc.1` and add
+  `@deepseek-ai/dsh-client-ui-context-menu`.
+
+### Verified
+
+- `npm test`: 30/30.
+- Isolated `DSH_HOME` (`/tmp/dsh-verify`), DSH `0.3.0-rc.1`, web profile, port 54100:
+  console shows only `[dsh-sidebar-view] build …` — no `seat crashed` line and no
+  errors; the sidebar is the plugin's (status tabs 全部/运行中/待确认/待查看 and the
+  View options button are present).
+- Right-clicking a workspace row and clicking its trailing ⋯ button both open the
+  plugin's menu (重命名 / 工作区图标 / 在 Finder 中显示 / 归档所有会话 / 删除工作区),
+  and the row's `menuOpen` highlight clears once the menu is dismissed. A blank
+  new-session row opens no menu, matching shipped 0.3.0 (its target is undefined).
+
 ## 1.3.6 — 2026-12-08
 
 The first release after 1.2.4. Version numbers 1.3.1–1.3.5 existed only as local

@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({id:"dsh-sidebar-view",factory:require=>{var module={exports:{}};var exports=module.exports;
-;try{console.info('[dsh-sidebar-view] build 2026-12-08T11:37:40.509Z')}catch(e){}
+;try{console.info('[dsh-sidebar-view] build 2026-12-12T13:26:00.158Z')}catch(e){}
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -2699,7 +2699,7 @@ function ProjectRow({
   appearanceIcon,
   detail,
   renderFactorySlot,
-  useContextMenuTarget,
+  useContextMenuOpener,
   useContextMenu
 }) {
   const { getTriggerProps } = useContextMenu();
@@ -2709,7 +2709,8 @@ function ProjectRow({
   const label = row.workspaceId === void 0 ? t("group.ungrouped") : row.label;
   const leadingIcon = appearanceIcon === void 0 ? void 0 : parseIconSpec(appearanceIcon);
   const active = containsCurrentDescendant || group.expanded && group.containsCurrent;
-  const menuOpen = useContextMenuTarget((target) => target?.kind === "workspace" && target.value.workspaceId === row.workspaceId);
+  const menuOpener = (0, import_react3.useId)();
+  const menuOpen = useContextMenuOpener((opener) => opener === menuOpener);
   const dragPreview = (0, import_dsh_client_ui_primitives3.useRowDragPreview)(Rows_default.dragPreview, DRAG_PREVIEW_PROPERTIES);
   const workspaceMenuTarget = row.workspaceId !== void 0 && row.cwd !== void 0 ? { workspaceId: row.workspaceId, path: row.cwd } : void 0;
   const ownRow = /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
@@ -2720,7 +2721,7 @@ function ProjectRow({
       role: "treeitem",
       "aria-expanded": row.expanded,
       onClick: onToggle,
-      ...getTriggerProps(workspaceMenuTarget === void 0 ? void 0 : { kind: "workspace", value: { ...workspaceMenuTarget, displayTitle: label } }),
+      ...getTriggerProps(workspaceMenuTarget === void 0 ? void 0 : { kind: "workspace", value: { ...workspaceMenuTarget, displayTitle: label } }, void 0, menuOpener),
       draggable: drag !== void 0,
       onDragStart: drag === void 0 ? void 0 : (e) => {
         e.dataTransfer.effectAllowed = "move";
@@ -2739,7 +2740,8 @@ function ProjectRow({
           workspaceMenuTarget !== void 0 && renderFactorySlot("contextMenu.button", {
             target: { kind: "workspace", value: { ...workspaceMenuTarget, displayTitle: label } },
             label: t("actions.workspace.aria", { name: label }),
-            className: Rows_default.iconButton
+            size: "row",
+            opener: menuOpener
           }),
           create !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(import_dsh_client_ui_primitives3.Tooltip, { label: t("actions.newSession"), shortcutKeys: newShortcut?.keys, side: "bottom", align: "end", delayMs: 500, portal: true, children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
             "button",
@@ -2953,7 +2955,7 @@ function SessionNodeItem({
   onRenameRequest,
   renderSlot,
   renderFactorySlot,
-  useContextMenuTarget,
+  useContextMenuOpener,
   useContextMenu,
   onReveal,
   drag,
@@ -2973,7 +2975,8 @@ function SessionNodeItem({
   const renamable = useSessionAccess(node.id, "session/rename");
   const reorderable = useSessionAccess(node.id, "workspace/insertSessionBefore");
   const draggable = drag !== void 0 && reorderable && !row.blank && !row.archived;
-  const menuOpen = useContextMenuTarget((target) => target?.kind === "session" && target.value.sessionId === node.id);
+  const menuOpener = (0, import_react3.useId)();
+  const menuOpen = useContextMenuOpener((opener) => opener === menuOpener);
   const dragPreview = (0, import_dsh_client_ui_primitives3.useRowDragPreview)(Rows_default.dragPreview, DRAG_PREVIEW_PROPERTIES);
   const tagAccent = tag === void 0 ? void 0 : sessionColorHex(tag.color);
   const rowRef = (0, import_react3.useRef)(null);
@@ -3018,7 +3021,7 @@ function SessionNodeItem({
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         event.preventDefault();
         onOpen(node.id);
-      } }),
+      } }, menuOpener),
       onPointerEnter: marquee.enter,
       onPointerLeave: () => {
         if (!menuOpen) marquee.leave();
@@ -3085,7 +3088,8 @@ function SessionNodeItem({
           renderFactorySlot("contextMenu.button", {
             target: { kind: "session", value: { sessionId: node.id, displayTitle: row.title } },
             label: t("actions.session.aria", { name: title }),
-            className: Rows_default.iconButton
+            size: "row",
+            opener: menuOpener
           }),
           /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: Rows_default.rowQuickActions, children: renderSlot("sidebar.workspaces.session.row.action", { sessionId: node.id, displayTitle: row.title }) })
         ] })
@@ -3526,7 +3530,7 @@ function SessionTree({
   onSessionRenameRequest,
   renderSlot,
   renderFactorySlot,
-  useContextMenuTarget,
+  useContextMenuOpener,
   useContextMenu,
   insertWorkspaceBefore,
   nestWorkspaces,
@@ -3752,7 +3756,7 @@ function SessionTree({
                 group,
                 renderFactorySlot,
                 useContextMenu,
-                useContextMenuTarget,
+                useContextMenuOpener,
                 useWorkspaceAccess,
                 containsCurrentDescendant: currentAncestors.has(group.key),
                 appearanceIcon: group.workspaceId === void 0 ? void 0 : (workspaceIcons ?? NO_APPEARANCE)[group.workspaceId],
@@ -3816,7 +3820,7 @@ function SessionTree({
                         renderSlot,
                         renderFactorySlot,
                         useContextMenu,
-                        useContextMenuTarget,
+                        useContextMenuOpener,
                         onReveal: node.id === revealSessionId && group.key === revealGroup ? () => {
                           onSessionRevealed(node.id);
                         } : void 0,
@@ -3907,7 +3911,7 @@ function FlatList({
   onSessionRevealed,
   renderSlot,
   renderFactorySlot,
-  useContextMenuTarget,
+  useContextMenuOpener,
   useContextMenu,
   home,
   t
@@ -3955,7 +3959,7 @@ function FlatList({
               renderSlot,
               renderFactorySlot,
               useContextMenu,
-              useContextMenuTarget,
+              useContextMenuOpener,
               workspaceLabel: workspaceLabelOf?.(node.id),
               tag: (tagsBySession ?? NO_TAGS_BY_SESSION)[node.id],
               onReveal: node.id === revealSessionId ? () => {
@@ -4015,7 +4019,7 @@ function TimeGroups({
   onSessionRevealed,
   renderSlot,
   renderFactorySlot,
-  useContextMenuTarget,
+  useContextMenuOpener,
   useContextMenu,
   home,
   t,
@@ -4094,7 +4098,7 @@ function TimeGroups({
                 renderSlot,
                 renderFactorySlot,
                 useContextMenu,
-                useContextMenuTarget,
+                useContextMenuOpener,
                 workspaceLabel: workspaceLabelOf?.(node.id),
                 tag: (tagsBySession ?? NO_TAGS_BY_SESSION)[node.id],
                 onReveal: node.id === revealSessionId ? () => {
@@ -4163,7 +4167,7 @@ function TagGroups({
   onSessionRevealed,
   renderSlot,
   renderFactorySlot,
-  useContextMenuTarget,
+  useContextMenuOpener,
   useContextMenu,
   home,
   t
@@ -4230,7 +4234,7 @@ function TagGroups({
               renderSlot,
               renderFactorySlot,
               useContextMenu,
-              useContextMenuTarget,
+              useContextMenuOpener,
               workspaceLabel: workspaceLabelOf?.(node.id),
               onReveal: node.id === revealSessionId ? () => {
                 onSessionRevealed(node.id);
@@ -4366,7 +4370,7 @@ function WorkspaceBrowser({
   setDirectoryBusy,
   renderSlot,
   renderFactorySlot,
-  useContextMenuTarget,
+  useContextMenuOpener,
   useContextMenu,
   t
 }) {
@@ -4853,7 +4857,7 @@ function WorkspaceBrowser({
         renderSlot,
         renderFactorySlot,
         useContextMenu,
-        useContextMenuTarget,
+        useContextMenuOpener,
         revealSessionId,
         onSessionRevealed: acknowledgeSessionReveal,
         home,
@@ -4882,7 +4886,7 @@ function WorkspaceBrowser({
         renderSlot,
         renderFactorySlot,
         useContextMenu,
-        useContextMenuTarget,
+        useContextMenuOpener,
         revealSessionId,
         onSessionRevealed: acknowledgeSessionReveal,
         home,
@@ -4908,7 +4912,7 @@ function WorkspaceBrowser({
         renderSlot,
         renderFactorySlot,
         useContextMenu,
-        useContextMenuTarget,
+        useContextMenuOpener,
         setSessionOrder: saveSessionOrder,
         revealSessionId,
         onSessionRevealed: acknowledgeSessionReveal,
@@ -4928,7 +4932,7 @@ function WorkspaceBrowser({
         renderSlot,
         renderFactorySlot,
         useContextMenu,
-        useContextMenuTarget,
+        useContextMenuOpener,
         workspaces: orderedWorkspaces,
         ungroupedSessionIds: orderedUngroupedSessionIds,
         workspaceReady,
