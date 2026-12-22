@@ -8,7 +8,7 @@
 
 [![npm](https://img.shields.io/npm/v/dsh-sidebar-view)](https://www.npmjs.com/package/dsh-sidebar-view)
 [![license](https://img.shields.io/npm/l/dsh-sidebar-view)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.3-4f46e5)](https://github.com/deepseek-ai)
+[![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.4-4f46e5)](https://github.com/deepseek-ai)
 
 **给 DeepSeek Harness 的会话列表加上原生没有的按仓库、按时间、按标签分组，以及按状态筛选。**
 
@@ -16,7 +16,7 @@
 这个插件会把同一仓库的主 checkout 与 git worktree 收成两层，也会按时间、按标签重排，
 再加一排带计数的状态 Tab——一眼看到哪个在跑、哪个跑完了还没看。
 
-它只动侧栏的呈现层——一种界面增强（UI add-on），不碰会话数据、不接管搜索，默认也不改工作区存储；唯一的写入是下面那个默认关闭的对账开关，开启后只删除目录已经不存在的注册记录，不删目录、不删会话。哪一步出错都退回原生界面。
+它主要改动侧栏的呈现层——一种界面增强（UI add-on），不碰会话数据、不接管搜索。侧栏本身不写工作区存储；工作区写入只来自默认开启的 `workspace_manage` Agent 工具（仅在 Agent 明确调用时经宿主官方注册表增改删移登记，不创建或导入会话、不删目录）和下面那个默认关闭的对账开关（只删除目录已经不存在的注册记录，不删目录、不删会话）。界面哪一步出错都退回原生界面。
 
 ![三个视图：视图选项菜单、按时间分组、单列表](https://raw.githubusercontent.com/GarinZ/dsh-sidebar-view/main/docs/screenshots/overview.png)
 
@@ -34,6 +34,7 @@
 - **工作区前缀图标**：右键工作区选「工作区图标」，166 个 Emoji 按工作 / 技术 / 自然 / 生活分组平铺，也可以切到「图标」用 207 个线性图标并支持搜索（`rock`、`folder`、`code`……）。不设置就用原来的文件夹图标，对话框里随时「恢复默认」。
 - **标签**：右键会话选「标签」，在行旁的小面板里挑九色之一（红 / 橙 / 琥珀 / 绿 / 青绿 / 蓝 / 紫 / 粉 / 灰）并给它起个名字，行首留白处出现一条同色短色签（3×14 px，hover card 里还能看到标签名）；面板里已有标签可以点一下直接复用。每个标签行右侧有铅笔和 ×：铅笔把该标签载入编辑器（改名、换色后保存，所有复用它的会话一起变），× 先数一遍引用数再弹确认（「使用「X」的会话：N 个。删除后，这些会话会变成无标签。」；没人使用时写「没有会话在使用「X」。」），确认后标签实体消失、绑定会话变无标签。底部「无标签」只清除当前会话的绑定，与删除标签分开。色签画在行首留白里，不占前面那 16px 状态位——完成未读的绿点、待确认、错误、运行中的转圈都还是原生那一个，两者不重叠。
 - **桶内拖拽**：时间视图里可以拖动排序，但只在同一个桶内生效——跨桶松手不会改序，因为桶本身由最后更新时间决定。落点写回全局手动顺序，单列表视图的顺序同步变化。
+- **Agent 工作区管理（默认开启）**：Host 半注册 `workspace_manage` 工具，Agent 可在运行中 `list / create / rename / remove / move` 工作区登记。所有改动经官方 `ctx.workspaceRegistry` 落盘并沿官方数据流广播，已打开的侧栏无需刷新、无需重启即可看到新增、改名、移除与排序。`create` 只登记已存在的绝对目录（已登记路径原样返回、`created: false`、不改标题），`rename` 要求非空且不重名，`remove` 只移除登记、保留目录与 Session，`move` 可插到 `beforeWorkspaceId` 之前或省略后置末尾。工具只管理工作区登记，不创建或导入 Session；设 `workspaceTool: false` 可关闭。
 - **原生行为一个不少**：搜索（本地 + 宿主）、右键菜单、重命名、分叉、置顶、归档、手动排序、展开其余 N 个、添加工作区、工作区菜单、快捷键、收起 56px rail，全部沿用原生实现，插件只加不减。
 
 ## 它解决什么
@@ -69,7 +70,7 @@ dsh plugin --profile web add link:/path/to/dsh-sidebar-view
 dsh plugin --profile web remove dsh-sidebar-view
 ```
 
-插件不改任何原生文件；默认不写用户数据。唯一的写入是「清理已经不存在的目录」这个默认关闭的对账开关，见下文；卸载后侧栏立刻回到原生样子。
+插件不改任何原生文件。侧栏本身不写用户数据；工作区登记只会在 Agent 调用默认开启的 `workspace_manage` 工具时经官方注册表修改，另有默认关闭的「清理已经不存在的目录」对账开关，见下文。卸载后侧栏立刻回到原生样子，已登记的工作区仍留在宿主里。
 
 > 真实桌面应用用的是 `desktop` profile（由 Electron 管理，不能 `--dump-config`）。
 > 装进桌面版就把上面的 `web` 换成 `desktop`，装完退出应用再打开。
@@ -78,13 +79,10 @@ dsh plugin --profile web remove dsh-sidebar-view
 
 | 环境 | 状态 |
 | --- | --- |
-| DeepSeek Harness `0.2.2-rc.3` · macOS Desktop（`desktop` profile） | 已验证 |
-| DeepSeek Harness `0.2.2-rc.3` · 浏览器 / `web` profile | 已验证 |
-| 隔离的干净 profile（只装本插件） | 已验证：启动无报错 |
-| DeepSeek Harness `0.2.3-alpha.2` · macOS · 隔离 `web` profile | 已验证（2026-12-08）：冷启动干净；对账删除后侧栏实时收敛 |
-| DSH `0.3.x` | 未验证；`engines.dsh` 会在安装时直接拒绝，不会让你装上一个会崩的版本 |
+| DeepSeek Harness `0.3.0-rc.1` · macOS · 隔离 `web` profile | 已验证（2026-12-12）：冷启动干净，0.3.0 上下文菜单接入正常 |
+| DeepSeek Harness `0.3.0-rc.4` · macOS · 隔离 `web` profile | 已验证（2026-12-22）：`workspace_manage` 默认经真实 Agent 调用；侧栏无刷新更新、重启持久化与 `workspaceTool: false` 均通过 |
 
-`package.json` 声明 `engines.dsh: >=0.2.2-0 <0.3.0`，宿主在安装、更新和启动时都会据此检查；需要提前试用时用 `dsh plugin --profile <p> allow-version` 显式豁免。
+`package.json` 声明 `engines.dsh: >=0.3.0-0 <0.4.0`，宿主在安装、更新和启动时都会据此检查；需要提前试用更新的版本时用 `dsh plugin --profile <p> allow-version` 显式豁免。
 
 ## 使用
 
@@ -103,6 +101,30 @@ dsh plugin --profile web remove dsh-sidebar-view
 
 增量状态存在 `localStorage["dsh.workspace.view.sidebar-view.v1"]`，原生 key
 `dsh.workspace.view.v5` 由原生 store 独占。想彻底重置，把这两个 key 一起删掉即可。
+
+## Agent 工作区管理（默认开启）
+
+Host 半会向 Agent 注册 `workspace_manage` 工具（`host: independent`），让它在不重启 DSH、不重开 GUI 的情况下维护侧栏里的工作区。它只操作宿主的官方工作区注册表（`ctx.workspaceRegistry`），不直接改写存储文件、不监听文件、不创建或导入 Session。
+
+| action | 行为 |
+| --- | --- |
+| `list` | 按显示顺序返回所有工作区（`workspaceId / path / title / sessionIds / createdAt / updatedAt`） |
+| `create` | 登记一个**已存在**的绝对目录，可选 `title`；路径已登记时原样返回（`created: false`）且不改标题；显式标题不得与其它工作区重名 |
+| `rename` | 用 `workspaceId` + 非空（trim 后）`title` 改名，重名会被拒绝；标题未变时不写 |
+| `remove` | 用 `workspaceId` 仅移除登记，**保留目录与 Session 文件**；不存在的 id 报错 |
+| `move` | 用 `workspaceId` 调整顺序；给了 `beforeWorkspaceId` 就插到它前面，省略则移到末尾 |
+
+每次成功调用都返回 `action` 与最新的 `workspaces` 列表。所有写入经官方注册表落盘（`<DSH_HOME>/storages/workspace.json`），并沿官方 domain 事件推送到客户端，已打开的侧栏会实时出现/改名/移除/重排，无需刷新或重启；DSH 重启后顺序与标题保留。
+
+工具默认开启；在 profile 的 `cordis.patch.yml` 里把它关掉：
+
+```yaml
+- id: dsh-sidebar-view
+  config:
+    workspaceTool: false
+```
+
+隔离 DSH_HOME（DSH `0.3.0-rc.4` · macOS · `web` profile，2026-12-22）实测：真实 Agent 连续调用 `list → create ×3 → rename → move → list`，已打开的侧栏在没有页面刷新（页面标记仍在）的情况下实时显示 `Beta Renamed / Gamma / Alpha / 默认工作区`，磁盘注册表顺序与之一致；随后 `remove` 让 `Beta Renamed` 行即时消失而三个目录仍在，对已存在路径带新标题调用 `create` 返回原工作区且不改标题，空白 `rename` 报错被拒；重启 Host 后标题与顺序保持不变；`workspaceTool: false` 下 Agent 无法再调用该工具。
 
 ## 可选：清理已经不存在的目录
 

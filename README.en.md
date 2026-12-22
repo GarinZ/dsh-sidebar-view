@@ -8,13 +8,13 @@
 
 [![npm](https://img.shields.io/npm/v/dsh-sidebar-view)](https://www.npmjs.com/package/dsh-sidebar-view)
 [![license](https://img.shields.io/npm/l/dsh-sidebar-view)](LICENSE)
-[![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.3-4f46e5)](https://github.com/deepseek-ai)
+[![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.4-4f46e5)](https://github.com/deepseek-ai)
 
 **What the DeepSeek Harness session list does not have: grouping by repository, by time and by tag, plus filtering by status.**
 
 When five or six sessions are open and you come back the next day, the shipped sidebar only stacks them by workspace, so you scroll until you recognize "the one that touched CI yesterday". This plugin folds a repository's main checkout and its git worktrees into two levels, regroups sessions by time or tag, and adds a row of status tabs with live counts — so you can see what is running and what finished while you were away.
 
-It changes how the sidebar is presented and nothing else — a UI add-on rather than a fork. Session data and search stay native; by default the workspace store is untouched too. The only write is the opt-in reconciliation switch described below, which deletes registrations whose directory no longer exists — never files, never sessions. Any failure falls back to the shipped UI.
+It mostly changes how the sidebar is presented — a UI add-on rather than a fork. Session data and search stay native, and the sidebar itself never writes the workspace store. Workspace writes come only from the default-on `workspace_manage` Agent tool (which acts only when an Agent explicitly calls it, through the host's official registry, and never creates or imports sessions or deletes directories) and from the opt-in reconciliation switch described below (which only deletes registrations whose directory no longer exists — never files, never sessions). Any UI failure falls back to the shipped UI.
 
 ![Three views: the view-options menu, grouping by time, and the one-list view](https://raw.githubusercontent.com/GarinZ/dsh-sidebar-view/main/docs/screenshots/overview.png)
 
@@ -32,6 +32,7 @@ It changes how the sidebar is presented and nothing else — a UI add-on rather 
 - **Workspace icons**: right-click a workspace and pick "Workspace icon" — 166 emoji grouped by work / tech / nature / life, or switch to the icon face for 207 searchable line icons (`rock`, `folder`, `code`, …). Leave it unset and the folder icon stays; "Reset" restores it.
 - **Tags**: right-click a session and pick "Tag" to choose one of nine hues (red / orange / amber / green / teal / blue / violet / pink / gray) and give it a name; the row then leads with a short tab in that colour, drawn in the row's leading gutter (3×14 px, with the tag name in the hover card). Existing tags in the panel can be reused with one click. Every tag row carries a pencil and an ×: the pencil loads that tag into the editor (rename or recolour, then save, and every session wearing it follows); the × counts its references first and asks for confirmation ("Sessions using “X”: N. They will become untagged." — or "No session is using “X”." when the count is zero), and confirming removes the tag itself while its sessions fall back to untagged. "No tag" only clears the current session's binding and stays separate from deletion. The tab lives in the row's leading gutter and never takes the 16 px status slot — the unread dot, awaiting and error states, and the running spinner stay exactly as shipped, so the two cannot overlap.
 - **Drag inside a bucket**: reorder rows in the time view, but only within the same bucket — dropping across buckets does nothing, because the bucket itself is decided by the last update time. The result is written back to the global manual order, so the one-list view reorders too.
+- **Agent workspace management (on by default)**: the host half registers the `workspace_manage` tool so a running Agent can `list / create / rename / remove / move` workspace registrations. Every mutation goes through the official `ctx.workspaceRegistry`, is persisted, and is broadcast over the official data flow, so an open sidebar shows new, renamed, removed and reordered rows with no reload and no restart. `create` only registers an existing absolute directory (an existing path is returned unchanged with `created: false` and keeps its title), `rename` requires a non-blank unique title, `remove` only unregisters and keeps directories and Sessions, and `move` inserts before `beforeWorkspaceId` or appends when omitted. It manages registrations only — it never creates or imports Sessions. Set `workspaceTool: false` to turn it off.
 - **Everything native still works**: search (local + host), context menus, rename, fork, pin, archive, manual sort, "show N more", add workspace, workspace menus, shortcuts, the collapsed 56 px rail — all delegated to the shipped implementation. The plugin only adds.
 
 ## What it solves
@@ -66,7 +67,7 @@ Restart the app to take effect. Uninstall:
 dsh plugin --profile web remove dsh-sidebar-view
 ```
 
-The plugin never patches shipped files and writes no user data by default. The one write is the opt-in "remove directories that no longer exist" switch below; remove the plugin and the sidebar is exactly the shipped one again.
+The plugin never patches shipped files. The sidebar itself writes no user data; workspace registrations change only when an Agent calls the default-on `workspace_manage` tool through the official registry, plus the opt-in "remove directories that no longer exist" switch below. Remove the plugin and the sidebar is exactly the shipped one again; already-registered workspaces stay in the host.
 
 > The desktop app runs the `desktop` profile (managed by Electron, so `--dump-config` is unavailable).
 > To install there, replace `web` with `desktop` above, then quit and reopen the app.
@@ -75,13 +76,10 @@ The plugin never patches shipped files and writes no user data by default. The o
 
 | Environment | Status |
 | --- | --- |
-| DeepSeek Harness `0.2.2-rc.3` · macOS desktop (`desktop` profile) | Verified |
-| DeepSeek Harness `0.2.2-rc.3` · browser / `web` profile | Verified |
-| Clean isolated profile with only this plugin | Verified: boots cleanly |
-| DeepSeek Harness `0.2.3-alpha.2` · macOS · isolated `web` profile | Verified 2026-12-08: clean cold boot; pruned rows leave the open sidebar live |
-| DSH `0.3.x` | Untested; `engines.dsh` refuses the install, so you cannot land on a version that breaks |
+| DeepSeek Harness `0.3.0-rc.1` · macOS · isolated `web` profile | Verified 2026-12-12: clean cold boot; 0.3.0 context-menu wiring works |
+| DeepSeek Harness `0.3.0-rc.4` · macOS · isolated `web` profile | Verified 2026-12-22: `workspace_manage` is registered by default and called by a real Agent; live sidebar updates, restart persistence and `workspaceTool: false` all pass |
 
-The manifest declares `engines.dsh: >=0.2.2-0 <0.3.0`; the host checks it on install, update, and boot. To try a newer host early, opt in explicitly with `dsh plugin --profile <p> allow-version`.
+The manifest declares `engines.dsh: >=0.3.0-0 <0.4.0`; the host checks it on install, update, and boot. To try a newer host early, opt in explicitly with `dsh plugin --profile <p> allow-version`.
 
 ## Usage
 
@@ -99,6 +97,30 @@ Status meanings:
 
 The incremental state lives in `localStorage["dsh.workspace.view.sidebar-view.v1"]`; the shipped
 `dsh.workspace.view.v5` key stays owned by the shipped store. Delete both to reset.
+
+## Agent workspace management (on by default)
+
+The host half registers the `workspace_manage` Agent tool (`host: independent`) so a running Agent can maintain sidebar workspaces without restarting DSH or reopening the GUI. It only uses the host's official workspace registry (`ctx.workspaceRegistry`): it never edits storage files directly, watches files, or creates/imports Sessions.
+
+| action | Behaviour |
+| --- | --- |
+| `list` | Returns all workspaces in display order (`workspaceId / path / title / sessionIds / createdAt / updatedAt`) |
+| `create` | Registers an **existing** absolute directory, optionally with `title`; an already-registered path is returned unchanged (`created: false`) without changing its title; an explicit title must be unique |
+| `rename` | Renames via `workspaceId` and a non-blank (trimmed) `title`; duplicate titles are rejected; a no-op when the title is unchanged |
+| `remove` | Unregisters via `workspaceId` only — **directories and Session files are kept**; an unknown id errors |
+| `move` | Reorders via `workspaceId`; inserts before `beforeWorkspaceId` when given, or moves to the end when omitted |
+
+Each successful call returns `action` and the latest `workspaces` list. Every mutation is persisted by the official registry (`<DSH_HOME>/storages/workspace.json`) and broadcast over the official domain events, so an open sidebar adds, renames, removes and reorders rows live without a reload or restart; order and titles survive a DSH restart.
+
+The tool is on by default; disable it in the profile's `cordis.patch.yml`:
+
+```yaml
+- id: dsh-sidebar-view
+  config:
+    workspaceTool: false
+```
+
+Observed in an isolated DSH_HOME (DSH `0.3.0-rc.4` · macOS · `web` profile, 2026-12-22): a real Agent ran `list → create ×3 → rename → move → list`; the open sidebar showed `Beta Renamed / Gamma / Alpha / 默认工作区` live with no page reload (a page marker survived), and the on-disk registry matched that order. `remove` then dropped the `Beta Renamed` row immediately while all three directories remained; `create` on an existing path with a new title returned the original workspace unchanged, and a blank `rename` was rejected with the error message. After restarting the host the titles and order were preserved; with `workspaceTool: false` the Agent could no longer call the tool.
 
 ## Optional: clean up directories that no longer exist
 

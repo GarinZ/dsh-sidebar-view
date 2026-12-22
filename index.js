@@ -1,36 +1,169 @@
 /**
  * dsh-sidebar-view — node half.
  *
- * Everything this plugin shows lives in the browser: the client half occupies
- * the `sidebar.workspaces` slot and renders the browsing region itself. The
- * node row exists so the bundle patch has a plugin to load (and so the client
- * manifest is discovered).
+ * The browser half renders the sidebar from the official Workspace registry
+ * snapshot. This host half adds two ways to keep that registry current while
+ * DSH is running:
  *
- * It also hosts one opt-in reconciliation loop. The Host Workspace registry
- * reads its durable state once at startup and never watches directories, so a
- * project whose folder was removed outside DSH (a deleted git worktree, a
- * cleaned scratch checkout) keeps its sidebar row until the next restart.
- * With `pruneMissingWorkspaces` enabled the loop removes those registrations
- * through the registry API — never a file on disk, never a Session — so a
- * running GUI receives ordinary `remove` frames on its workspace follow stream
- * and the row disappears without restarting anything.
+ * - the default `workspace_manage` Agent tool wraps the official
+ *   `ctx.workspaceRegistry` API for list/create/rename/remove/move. Every
+ *   mutation goes through the Host registry, so it persists through the
+ *   storage domain and broadcasts ordinary workspace follow frames. The
+ *   sidebar updates with no GUI click and no restart.
+ * - the opt-in `pruneMissingWorkspaces` loop deletes registrations whose
+ *   folder disappeared outside DSH, also through the registry API.
  */
 import { lstat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 export const name = 'dsh-sidebar-view'
-export const inject = ['workspaceRegistry']
+export const inject = ['tools', 'workspaceRegistry']
 
 const DEFAULT_INTERVAL_MS = 5000
 /** Two consecutive scans, so a volume that mounts late or a brief rename does not count as removal. */
 const DEFAULT_MIN_MISSES = 2
 
+const WORKSPACE_ACTIONS = ['list', 'create', 'rename', 'remove', 'move']
+
+const workspaceViewSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    workspaceId: { type: 'string' },
+    path: { type: 'string' },
+    title: { type: 'string' },
+    sessionIds: { type: 'array', items: { type: 'string' } },
+    createdAt: { type: 'string' },
+    updatedAt: { type: 'string' },
+  },
+  required: ['workspaceId', 'path', 'title', 'sessionIds', 'createdAt', 'updatedAt'],
+}
+
 /**
- * Start the opt-in reconciliation loop.
- * @param ctx - Host context with the Workspace registry.
+ * Build the `workspace_manage` tool definition without registering it.
+ * @param registry - Host workspace registry (`ctx.workspaceRegistry`).
+ * @returns an ordinary tool definition understood by `ctx.tools.register`.
+ */
+export function workspaceManageTool(registry) {
+  return {
+    name: 'workspace_manage',
+    host: 'independent',
+    description: [
+      'List or change DSH workspace registrations in the running host so the sidebar and workspace APIs update immediately, without restarting DSH or reopening the GUI.',
+      'Use this for workspace changes made by a task. Never edit the workspace storage file directly.',
+      'Actions: list (all workspaces in display order); create (register an existing absolute directory path, optionally with a title; existing paths are returned unchanged);',
+      'rename (requires workspaceId and a non-blank title); remove (requires workspaceId; unregisters only and preserves directories and Session files);',
+      'move (requires workspaceId; inserts before beforeWorkspaceId, or appends when it is omitted).',
+      'This tool manages workspace registrations only; it does not create or import Sessions.',
+    ].join(' '),
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        action: { type: 'string', enum: WORKSPACE_ACTIONS, description: 'Registration operation to perform.' },
+        workspaceId: { type: 'string', description: 'Workspace id. Required for rename, remove, and move.' },
+        path: { type: 'string', description: 'Existing absolute directory path to register. Required for create.' },
+        title: { type: 'string', description: 'Display title, trimmed and non-blank. Required for rename; optional for create.' },
+        beforeWorkspaceId: { type: 'string', description: 'Anchor workspace id for move; omit to move to the end.' },
+      },
+      required: ['action'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          action: { type: 'string', enum: WORKSPACE_ACTIONS },
+          workspace: workspaceViewSchema,
+          workspaces: { type: 'array', items: workspaceViewSchema },
+          created: { type: 'boolean' },
+          removed: { type: 'boolean' },
+          workspaceId: { type: 'string' },
+          workspaceIds: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['action', 'workspaces'],
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+    },
+    async execute(args) {
+      const action = args?.action
+      if (!WORKSPACE_ACTIONS.includes(action)) {
+        throw new Error(`Unsupported workspace action '${action}'. Expected one of: ${WORKSPACE_ACTIONS.join(', ')}.`)
+      }
+      const snapshot = () => registry.list().map(workspaceView)
+      if (action === 'list') {
+        return { action, workspaces: snapshot() }
+      }
+      if (action === 'create') {
+        const path = args.path
+        if (typeof path !== 'string' || path.trim() === '') {
+          throw new Error('Workspace create requires a non-empty absolute directory path.')
+        }
+        let title
+        if (args.title !== undefined) {
+          title = requireTitle(args.title, 'create')
+        }
+        let existing
+        try {
+          existing = await registry.resolveByPath(path)
+        } catch (error) {
+          throw new Error(`Cannot create workspace at '${path}': ${errorMessage(error)}`, { cause: error })
+        }
+        if (existing !== undefined) {
+          return { action, workspace: workspaceView(existing), workspaces: snapshot(), created: false, workspaceId: String(existing.id) }
+        }
+        if (title !== undefined) assertTitleAvailable(registry, title)
+        let workspace
+        try {
+          workspace = await registry.create(path, title)
+        } catch (error) {
+          throw new Error(`Cannot create workspace at '${path}': ${errorMessage(error)}`, { cause: error })
+        }
+        return { action, workspace: workspaceView(workspace), workspaces: snapshot(), created: true, workspaceId: String(workspace.id) }
+      }
+      const workspaceId = requireWorkspaceId(args.workspaceId, action)
+      if (action === 'rename') {
+        const title = requireTitle(args.title, 'rename')
+        const workspace = registry.get(workspaceId)
+        if (workspace === undefined) throw new Error(`Workspace not found: '${workspaceId}'`)
+        if (workspace.title !== title) {
+          assertTitleAvailable(registry, title, workspaceId)
+          await workspace.setTitle(title)
+        }
+        return { action, workspace: workspaceView(workspace), workspaces: snapshot(), workspaceId: String(workspace.id) }
+      }
+      if (action === 'remove') {
+        const removed = await registry.delete(workspaceId)
+        if (!removed) throw new Error(`Workspace not found: '${workspaceId}'`)
+        return { action, removed: true, workspaces: snapshot(), workspaceId: String(workspaceId) }
+      }
+      const workspace = registry.get(workspaceId)
+      if (workspace === undefined) throw new Error(`Workspace not found: '${workspaceId}'`)
+      const beforeWorkspaceId = args.beforeWorkspaceId ?? undefined
+      if (beforeWorkspaceId !== undefined && registry.get(beforeWorkspaceId) === undefined) {
+        throw new Error(`Workspace not found: '${beforeWorkspaceId}'`)
+      }
+      const orderedIds = await registry.insertBefore(workspaceId, beforeWorkspaceId)
+      return {
+        action,
+        workspace: workspaceView(workspace),
+        workspaces: snapshot(),
+        workspaceId: String(workspace.id),
+        workspaceIds: orderedIds.map(String),
+      }
+    },
+  }
+}
+
+/**
+ * Start the Agent workspace tool and the opt-in reconciliation loop.
+ * @param ctx - Host context with the Workspace registry and tools service.
  * @param config - Plugin config from the profile patch.
  */
 export function apply(ctx, config = {}) {
+  if (config?.workspaceTool !== false) {
+    ctx.tools.register(workspaceManageTool(ctx.workspaceRegistry))
+  }
   if (config?.pruneMissingWorkspaces !== true) return
   const intervalMs = positive(config.pruneIntervalMs, DEFAULT_INTERVAL_MS)
   const minMisses = positive(config.pruneMinMisses, DEFAULT_MIN_MISSES)
@@ -69,6 +202,39 @@ export function apply(ctx, config = {}) {
       clearInterval(timer)
     }
   }, 'dsh-sidebar-view.workspace-prune')
+}
+
+function workspaceView(workspace) {
+  return {
+    workspaceId: String(workspace.id),
+    path: workspace.path,
+    title: workspace.title,
+    sessionIds: Array.from(workspace.sessionIds, String),
+    createdAt: workspace.createdAt,
+    updatedAt: workspace.updatedAt,
+  }
+}
+
+function requireWorkspaceId(value, action) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error(`Workspace ${action} requires a non-empty workspaceId.`)
+  }
+  return value
+}
+
+function requireTitle(value, action) {
+  const title = typeof value === 'string' ? value.trim() : ''
+  if (title === '') throw new Error(`Workspace ${action} requires a non-blank title.`)
+  return title
+}
+
+function assertTitleAvailable(registry, title, exceptId) {
+  const duplicate = registry.list().find(workspace => String(workspace.id) !== exceptId && workspace.title === title)
+  if (duplicate !== undefined) throw new Error(`Workspace name '${title}' is already in use.`)
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
 }
 
 /**

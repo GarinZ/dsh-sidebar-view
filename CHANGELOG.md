@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.4.0 — 2026-12-22
+
+Adds runtime workspace management for Agents: the Host half now registers a default-on `workspace_manage` tool so a running Agent can maintain workspace registrations through the official registry, and the open sidebar follows without a reload or restart.
+
+### Added
+
+- **`workspace_manage` Agent tool (Host half, default on).** `host: independent`, five actions: `list`, `create`, `rename`, `remove`, `move`. Every mutation goes through `ctx.workspaceRegistry` (`create`, `entity.setTitle`, `delete`, `insertBefore`) — no storage file is edited directly, no file watcher is added, and the official domain events / WorkspaceFeed path carries the change to the sidebar and workspace API. Output is the `action` plus the latest `workspaces` snapshot.
+  - `create` registers an existing absolute directory, optionally with a title; an already-registered path is returned unchanged (`created: false`) and keeps its title; explicit titles are trimmed and must be non-blank and unique.
+  - `rename` requires `workspaceId` and a non-blank (trimmed) title, and rejects duplicate titles; a no-op when the title is unchanged.
+  - `remove` unregisters only: it never deletes the directory or any Session file; unknown ids error.
+  - `move` inserts before `beforeWorkspaceId`, or appends when omitted; unknown workspace or anchor ids error.
+  - The tool manages registrations only and never creates or imports Sessions. Disable it with `config.workspaceTool: false` under the `dsh-sidebar-view` patch row; `pruneMissingWorkspaces` remains a separate opt-in.
+- `test/workspace-tool.test.mjs` (21 cases: definition/schema/render, all five actions and error branches) and `test/workspace-integration.test.mjs` (3 cases: real Cordis 4 + dsh-storage + dsh-storage-json + dsh-storage-domain + dsh-workspace 0.3.0-rc.1; default registration, `workspaceTool: false`, domain events for the workspace table and the global key table `''`, JSON persistence to `/storages/workspace.json`, and order/title restored across a close and restart).
+- Host tests cover default registration and the disable switch; `test/run.mjs` wires both new suites into `npm test`.
+
+### Changed
+
+- `workspaceViewSchema` `createdAt`/`updatedAt` are ISO-8601 strings, matching the official Workspace entity.
+- `package.json` devDependencies add `@deepseek-ai/dsh-storage-json@^0.3.0-rc.1` (test-only dependency).
+- README (zh/en): new section on Agent workspace management, default-on/disable config, write-scope wording, and the compatibility table refreshed to the 0.3.0-rc.x line.
+
+### Verified
+
+- `npm test`: 55/55 pass.
+- Isolated `DSH_HOME` (`/tmp/dsh-sidebar-ws-verify-14`), DSH `0.3.0-rc.4`, macOS `web` profile, port 54100, driven through a real Agent turn:
+  - `list → create ×3 → rename → move → list` updated the open sidebar live to `Beta Renamed / Gamma / Alpha / 默认工作区` with the page reload marker intact; `/storages/workspace.json` held the same order.
+  - `remove` dropped the row immediately while the alpha/beta/gamma directories stayed on disk; `create` on an existing path with a new title returned the original workspace unchanged; a blank `rename` surfaced `Workspace rename requires a non-blank title.`
+  - Restarting the Host preserved titles and order (`Gamma / Alpha / 默认工作区`); with `workspaceTool: false` the Agent reported the tool unavailable.
+
 ## 1.3.7 — 2026-12-12
 
 DSH 0.3.0 removed `useContextMenuTarget` from `@deepseek-ai/dsh-client-ui-primitives`,

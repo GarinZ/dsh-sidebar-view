@@ -18,5 +18,7 @@ await build({
 })
 
 const hostTest = path.join(here, 'host.test.mjs')
-const result = spawnSync(process.execPath, ['--test', outfile, hostTest], { stdio: 'inherit' })
+const workspaceToolTest = path.join(here, 'workspace-tool.test.mjs')
+const workspaceIntegrationTest = path.join(here, 'workspace-integration.test.mjs')
+const result = spawnSync(process.execPath, ['--test', outfile, hostTest, workspaceToolTest, workspaceIntegrationTest], { stdio: 'inherit' })
 process.exit(result.status ?? 1)

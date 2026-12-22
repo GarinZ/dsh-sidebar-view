@@ -102,10 +102,36 @@ test('forgets a miss when the directory comes back', async () => {
   }
 })
 
-test('apply does nothing unless the profile opts in', () => {
+test('apply registers the workspace tool by default but only enables pruning when opted in', () => {
   const entries = [{ id: 'gone', title: 'gone', path: '/nonexistent/project' }]
-  const enabled = { workspaceRegistry: registryOf(entries), effect() { throw new Error('should not run') } }
-  assert.equal(apply(enabled, {}), undefined)
+  const registered = []
+  const ctx = {
+    workspaceRegistry: registryOf(entries),
+    tools: { register(tool) { registered.push(tool); return () => {} } },
+    effect() { throw new Error('prune loop should not run without opt-in') },
+  }
+  assert.equal(apply(ctx, {}), undefined)
+  assert.deepEqual(registered.map(tool => tool.name), ['workspace_manage'])
+})
+
+test('apply can disable the workspace tool while keeping the prune loop opt-in', async () => {
+  const f = await fixture()
+  try {
+    const registry = registryOf([{ id: 'gone', title: 'gone', path: f.removed }])
+    const registered = []
+    let disposer
+    const ctx = {
+      workspaceRegistry: registry,
+      tools: { register(tool) { registered.push(tool); return () => {} } },
+      effect(callback) { disposer = callback(); return () => {} },
+    }
+    apply(ctx, { workspaceTool: false, pruneMissingWorkspaces: true, pruneMinMisses: 1, pruneIntervalMs: 60_000 })
+    assert.deepEqual(registered, [])
+    await waitFor(() => registry.deleted.length > 0)
+    disposer()
+  } finally {
+    await f.cleanup()
+  }
 })
 
 test('apply can report each scan to a status file', async () => {
@@ -115,6 +141,7 @@ test('apply can report each scan to a status file', async () => {
     let disposer
     const ctx = {
       workspaceRegistry: registry,
+      tools: { register() { return () => {} } },
       effect(callback) {
         disposer = callback()
         return () => {}
@@ -141,6 +168,7 @@ test('apply installs the reconcile loop when opted in', async () => {
     let disposer
     const ctx = {
       workspaceRegistry: registry,
+      tools: { register() { return () => {} } },
       effect(callback) {
         disposer = callback()
         return () => {}
